@@ -1,0 +1,664 @@
+"""Busca ativa recorrente de links públicos de provas, simulados e atividades SAEB/SAEPE.
+
+Combina:
+a) Leitura de sitemap.xml (inclusive sitemap index), feeds RSS/Atom, APIs abertas de CMS
+   (ex.: WordPress REST API) e links HTML em páginas índice de `config/seed_domains.json`;
+b) Consultas configuráveis via API de busca opcional (GitHub Secrets: SEARCH_API_PROVIDER,
+   SEARCH_API_KEY, SEARCH_ENGINE_ID), com fallback limpo para sitemap/RSS/CMS se não
+   estiver configurada (nunca faz raspagem direta do Google HTML).
+
+Regras de segurança e curadoria:
+- Respeita robots.txt por domínio;
+- Bloqueia domínios com paywall/login/anti-bot (Scribd, Docsity, Passei Direto etc.);
+- Aprovação automática ("Aprovada") APENAS para PDFs públicos diretos hospedados em
+  domínios oficiais em whitelist (.gov.br, .edu.br, caeddigital.net);
+- Todos os demais links entram como "Aguardando Aprovação" na aba Fontes_Descobertas.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import logging
+import os
+import re
+import time
+import urllib.robotparser
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlparse
+
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+
+logger = logging.getLogger(__name__)
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_SETTINGS_PATH = ROOT_DIR / "config" / "settings.json"
+DEFAULT_SEED_DOMAINS_PATH = ROOT_DIR / "config" / "seed_domains.json"
+
+
+@dataclass
+class DescobertaLink:
+    url: str
+    dominio: str
+    titulo: str
+    origem_descoberta: str
+    tipo_conteudo: str
+    eh_pdf_direto: bool
+    sistema_sugerido: str
+    disciplina_sugerida: str
+    ano_sugerido: str
+    status: str
+    motivo_status: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def carregar_json(path: Path | str) -> dict[str, Any]:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def extrair_dominio(url: str) -> str:
+    return (urlparse(url).hostname or "").lower().strip()
+
+
+def dominio_bloqueado(url: str, lista_bloqueio: list[str]) -> bool:
+    host = extrair_dominio(url)
+    if not host:
+        return True
+    for bloqueado in lista_bloqueio:
+        b = bloqueado.lower().strip().lstrip(".")
+        if host == b or host.endswith(f".{b}"):
+            return True
+    return False
+
+
+def dominio_em_whitelist(url: str, whitelist: list[str]) -> bool:
+    host = extrair_dominio(url)
+    if not host:
+        return False
+    for regra in whitelist:
+        r = regra.lower().strip()
+        if r.startswith("."):
+            if host.endswith(r) or host == r.lstrip("."):
+                return True
+        else:
+            if host == r or host.endswith(f".{r}"):
+                return True
+    return False
+
+
+def eh_url_pdf_direto(url: str, content_type: str = "") -> bool:
+    parsed = urlparse(url)
+    path_lower = (parsed.path or "").lower()
+    if path_lower.endswith(".pdf"):
+        return True
+    if "application/pdf" in (content_type or "").lower():
+        return True
+    return False
+
+
+def texto_relevante_saeb_saepe(texto: str, palavras_chave: list[str]) -> bool:
+    alvo = (texto or "").lower()
+    if not alvo:
+        return False
+    return any(kw.lower() in alvo for kw in palavras_chave)
+
+
+def inferir_metadados_link(url: str, titulo: str, sistema_padrao: str = "") -> tuple[str, str, str]:
+    """Infere (sistema, disciplina, ano_etapa) a partir da URL e título."""
+    blob = f"{url} {titulo}".lower()
+
+    if "saepe" in blob or "caed" in blob or "pe.gov.br" in blob:
+        sistema = "SAEPE"
+    elif "saeb" in blob or "prova brasil" in blob or "inep" in blob:
+        sistema = "SAEB"
+    else:
+        sistema = sistema_padrao or "SAEB/SAEPE"
+
+    tem_mat = any(k in blob for k in ("matematica", "matemática", "mat-", "_mat", "mt-"))
+    tem_lp = any(
+        k in blob
+        for k in ("portuguesa", "portugues", "português", "leitura", "lp-", "_lp")
+    )
+    if tem_mat and tem_lp:
+        disciplina = "Matemática e Língua Portuguesa"
+    elif tem_mat:
+        disciplina = "Matemática"
+    elif tem_lp:
+        disciplina = "Língua Portuguesa"
+    else:
+        disciplina = ""
+
+    match_ano = re.search(r"(?<![0-9])([5-9])\s*[º°o]?(?:[\s\-_]*?)ano(?![a-z])", blob)
+    if match_ano:
+        ano = f"{match_ano.group(1)}º ano"
+    else:
+        ano = ""
+
+    return sistema, disciplina, ano
+
+
+def classificar_status_descoberta(
+    url: str,
+    eh_pdf_direto: bool,
+    whitelist: list[str],
+    bloqueados: list[str],
+) -> tuple[str, str]:
+    """Determina status de aprovação para a aba Fontes_Descobertas.
+
+    - Domínios bloqueados -> não devem ser registrados (retorna "Bloqueada");
+    - PDF público direto em domínio oficial da whitelist -> "Aprovada";
+    - Demais URLs públicas -> "Aguardando Aprovação".
+    """
+    if dominio_bloqueado(url, bloqueados):
+        return "Bloqueada", "Domínio em lista de bloqueio (paywall/login/anti-bot)."
+    if eh_pdf_direto and dominio_em_whitelist(url, whitelist):
+        return "Aprovada", "Aprovação automática: PDF público direto em domínio oficial whitelist."
+    if eh_pdf_direto:
+        return "Aguardando Aprovação", "PDF fora da whitelist oficial; requer aprovação humana."
+    return "Aguardando Aprovação", "Link HTML/página (não é PDF direto); requer aprovação humana."
+
+
+class RobotsCache:
+    """Cache de parsers robots.txt por origem (esquema + host)."""
+
+    def __init__(self, user_agent: str, session: requests.Session, timeout: int = 15) -> None:
+        self.user_agent = user_agent
+        self.session = session
+        self.timeout = timeout
+        self._cache: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+
+    def permitido(self, url: str) -> bool:
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        origem = f"{parsed.scheme}://{parsed.netloc}"
+        if origem not in self._cache:
+            rp = urllib.robotparser.RobotFileParser()
+            robots_url = f"{origem}/robots.txt"
+            try:
+                resp = self.session.get(robots_url, timeout=self.timeout)
+                if resp.status_code == 200 and resp.text:
+                    rp.parse(resp.text.splitlines())
+                    self._cache[origem] = rp
+                else:
+                    # Sem robots.txt (404 etc.): permitido por convenção padrão
+                    self._cache[origem] = None
+            except Exception as exc:  # pragma: no cover - falhas transitórias de rede
+                logger.warning("Falha ao ler robots.txt de %s: %s", origem, exc)
+                self._cache[origem] = None
+
+        parser = self._cache[origem]
+        if parser is None:
+            return True
+        return parser.can_fetch(self.user_agent, url)
+
+
+class ActiveDiscoverer:
+    """Motor de descoberta ativa de links públicos SAEB/SAEPE."""
+
+    def __init__(
+        self,
+        settings_path: Path | str = DEFAULT_SETTINGS_PATH,
+        seed_domains_path: Path | str = DEFAULT_SEED_DOMAINS_PATH,
+        session: requests.Session | None = None,
+    ) -> None:
+        self.settings = carregar_json(settings_path)
+        self.seed_config = carregar_json(seed_domains_path)
+        self.http_cfg = self.settings.get("http", {})
+        self.desc_cfg = self.settings.get("descoberta", {})
+
+        self.user_agent = self.settings.get("user_agent", "BancoSimuladosSAEBSAEPEBot/1.0")
+        self.timeout = int(self.http_cfg.get("timeout_segundos", 25))
+        self.delay = float(self.http_cfg.get("intervalo_entre_requisicoes_segundos", 1.0))
+
+        self.session = session or requests.Session()
+        self.session.headers.update({"User-Agent": self.user_agent})
+        self.robots = RobotsCache(self.user_agent, self.session, timeout=min(self.timeout, 15))
+
+        self.palavras_chave = list(self.desc_cfg.get("palavras_chave_relevancia", []))
+        self.whitelist = list(self.desc_cfg.get("whitelist_autoaprovacao_pdf", []))
+        self.bloqueados = list(self.desc_cfg.get("dominios_bloqueados_paywall_antibot", []))
+        self.respeitar_robots = bool(self.desc_cfg.get("respeitar_robots_txt", True))
+        self.max_urls_por_dominio = int(self.desc_cfg.get("max_urls_por_dominio", 60))
+        self.max_profundidade_sitemap = int(self.desc_cfg.get("max_profundidade_sitemap", 2))
+
+    def _pode_acessar(self, url: str) -> bool:
+        if dominio_bloqueado(url, self.bloqueados):
+            return False
+        if self.respeitar_robots and not self.robots.permitido(url):
+            logger.info("URL bloqueada por robots.txt: %s", url)
+            return False
+        return True
+
+    def _registrar_candidato(
+        self,
+        resultados: dict[str, DescobertaLink],
+        url: str,
+        titulo: str,
+        origem: str,
+        sistema_padrao: str = "",
+        content_type: str = "",
+    ) -> None:
+        url_limpa = (url or "").strip().split("#")[0]
+        if not url_limpa.startswith(("http://", "https://")):
+            return
+        if url_limpa in resultados:
+            return
+        if dominio_bloqueado(url_limpa, self.bloqueados):
+            return
+        if not texto_relevante_saeb_saepe(f"{url_limpa} {titulo}", self.palavras_chave):
+            return
+
+        eh_pdf = eh_url_pdf_direto(url_limpa, content_type)
+        status, motivo = classificar_status_descoberta(
+            url_limpa, eh_pdf, self.whitelist, self.bloqueados
+        )
+        if status == "Bloqueada":
+            return
+
+        sistema, disciplina, ano = inferir_metadados_link(url_limpa, titulo, sistema_padrao)
+        resultados[url_limpa] = DescobertaLink(
+            url=url_limpa,
+            dominio=extrair_dominio(url_limpa),
+            titulo=(titulo or Path(urlparse(url_limpa).path).name or url_limpa)[:200],
+            origem_descoberta=origem,
+            tipo_conteudo=content_type or ("application/pdf" if eh_pdf else "text/html"),
+            eh_pdf_direto=eh_pdf,
+            sistema_sugerido=sistema,
+            disciplina_sugerida=disciplina,
+            ano_sugerido=ano,
+            status=status,
+            motivo_status=motivo,
+        )
+
+    # ------------------------------------------------------------------
+    # Estratégia A1: Sitemaps XML (suporta .xml e .xml.gz e sitemapindex)
+    # ------------------------------------------------------------------
+    def descobrir_por_sitemap(
+        self,
+        sitemap_url: str,
+        sistema_padrao: str = "",
+        profundidade: int = 0,
+    ) -> list[DescobertaLink]:
+        if profundidade > self.max_profundidade_sitemap or not self._pode_acessar(sitemap_url):
+            return []
+
+        resultados: dict[str, DescobertaLink] = {}
+        try:
+            resp = self.session.get(sitemap_url, timeout=self.timeout)
+            resp.raise_for_status()
+            raw = resp.content
+            if sitemap_url.lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            root = ET.fromstring(raw)
+        except Exception as exc:
+            logger.warning("Erro ao ler sitemap %s: %s", sitemap_url, exc)
+            return []
+
+        tag_root = root.tag.lower()
+        if tag_root.endswith("sitemapindex"):
+            for child in root:
+                loc = self._find_xml_text(child, "loc")
+                if not loc:
+                    continue
+                if len(resultados) >= self.max_urls_por_dominio:
+                    break
+                # Prioriza sub-sitemaps relevantes ou genéricos
+                sub_links = self.descobrir_por_sitemap(
+                    loc, sistema_padrao=sistema_padrao, profundidade=profundidade + 1
+                )
+                for item in sub_links:
+                    resultados[item.url] = item
+                    if len(resultados) >= self.max_urls_por_dominio:
+                        break
+        else:
+            for child in root:
+                loc = self._find_xml_text(child, "loc")
+                if not loc:
+                    continue
+                self._registrar_candidato(
+                    resultados,
+                    url=loc,
+                    titulo="",
+                    origem="sitemap",
+                    sistema_padrao=sistema_padrao,
+                )
+                if len(resultados) >= self.max_urls_por_dominio:
+                    break
+
+        return list(resultados.values())
+
+    @staticmethod
+    def _find_xml_text(elem: ET.Element, suffix: str) -> str:
+        for child in elem:
+            if child.tag.lower().endswith(suffix):
+                return (child.text or "").strip()
+        return ""
+
+    # ------------------------------------------------------------------
+    # Estratégia A2: Feeds RSS / Atom
+    # ------------------------------------------------------------------
+    def descobrir_por_rss(self, feed_url: str, sistema_padrao: str = "") -> list[DescobertaLink]:
+        if not self._pode_acessar(feed_url):
+            return []
+
+        resultados: dict[str, DescobertaLink] = {}
+        try:
+            resp = self.session.get(feed_url, timeout=self.timeout)
+            resp.raise_for_status()
+            parsed = feedparser.parse(resp.content)
+        except Exception as exc:
+            logger.warning("Erro ao ler RSS %s: %s", feed_url, exc)
+            return []
+
+        for entry in parsed.entries[: self.max_urls_por_dominio]:
+            link = entry.get("link", "")
+            titulo = entry.get("title", "")
+            resumo = entry.get("summary", "")
+            self._registrar_candidato(
+                resultados,
+                url=link,
+                titulo=titulo,
+                origem="rss",
+                sistema_padrao=sistema_padrao,
+            )
+            # Extrai eventuais links diretos para PDF dentro do resumo/enclosures do RSS
+            for enc in entry.get("enclosures", []):
+                enc_url = enc.get("href") or enc.get("url") or ""
+                self._registrar_candidato(
+                    resultados,
+                    url=enc_url,
+                    titulo=titulo,
+                    origem="rss",
+                    sistema_padrao=sistema_padrao,
+                    content_type=enc.get("type", ""),
+                )
+            for pdf_match in re.findall(r'https?://[^\s"\'<>]+\.pdf', resumo, flags=re.IGNORECASE):
+                self._registrar_candidato(
+                    resultados,
+                    url=pdf_match,
+                    titulo=titulo,
+                    origem="rss",
+                    sistema_padrao=sistema_padrao,
+                    content_type="application/pdf",
+                )
+
+        return list(resultados.values())
+
+    # ------------------------------------------------------------------
+    # Estratégia A3: APIs abertas de CMS (ex.: WordPress REST API)
+    # ------------------------------------------------------------------
+    def descobrir_por_cms_api(self, api_url: str, sistema_padrao: str = "") -> list[DescobertaLink]:
+        if not self._pode_acessar(api_url):
+            return []
+
+        resultados: dict[str, DescobertaLink] = {}
+        try:
+            resp = self.session.get(api_url, timeout=self.timeout)
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:
+            logger.warning("Erro ao consultar CMS API %s: %s", api_url, exc)
+            return []
+
+        itens = payload if isinstance(payload, list) else payload.get("items", [])
+        for item in itens[: self.max_urls_por_dominio]:
+            if not isinstance(item, dict):
+                continue
+            titulo_raw = item.get("title", "")
+            titulo = titulo_raw.get("rendered", "") if isinstance(titulo_raw, dict) else str(titulo_raw)
+            titulo = BeautifulSoup(titulo, "html.parser").get_text(" ", strip=True)
+
+            # Media endpoint (WordPress): source_url aponta direto para o PDF
+            source_url = item.get("source_url") or ""
+            mime = item.get("mime_type") or ""
+            if source_url:
+                self._registrar_candidato(
+                    resultados,
+                    url=source_url,
+                    titulo=titulo,
+                    origem="cms_api",
+                    sistema_padrao=sistema_padrao,
+                    content_type=mime,
+                )
+
+            link = item.get("link") or item.get("url") or ""
+            if link:
+                self._registrar_candidato(
+                    resultados,
+                    url=link,
+                    titulo=titulo,
+                    origem="cms_api",
+                    sistema_padrao=sistema_padrao,
+                )
+
+            # Extrai links PDF embutidos no conteúdo HTML do post
+            content_raw = item.get("content", {})
+            html_content = (
+                content_raw.get("rendered", "") if isinstance(content_raw, dict) else str(content_raw or "")
+            )
+            if html_content:
+                soup = BeautifulSoup(html_content, "html.parser")
+                for a in soup.find_all("a", href=True):
+                    href = urljoin(link or api_url, a["href"])
+                    if eh_url_pdf_direto(href):
+                        self._registrar_candidato(
+                            resultados,
+                            url=href,
+                            titulo=a.get_text(" ", strip=True) or titulo,
+                            origem="cms_api",
+                            sistema_padrao=sistema_padrao,
+                            content_type="application/pdf",
+                        )
+
+        return list(resultados.values())
+
+    # ------------------------------------------------------------------
+    # Estratégia A4: Extração de links PDF de páginas índice oficiais
+    # ------------------------------------------------------------------
+    def descobrir_links_pagina_html(
+        self, pagina_url: str, sistema_padrao: str = ""
+    ) -> list[DescobertaLink]:
+        if not self._pode_acessar(pagina_url):
+            return []
+
+        resultados: dict[str, DescobertaLink] = {}
+        try:
+            resp = self.session.get(pagina_url, timeout=self.timeout)
+            resp.raise_for_status()
+            soup = BeautifulSoup(resp.text, "html.parser")
+        except Exception as exc:
+            logger.warning("Erro ao inspecionar página HTML %s: %s", pagina_url, exc)
+            return []
+
+        for a in soup.find_all("a", href=True):
+            href = urljoin(pagina_url, a["href"].strip())
+            texto = a.get_text(" ", strip=True)
+            if eh_url_pdf_direto(href) or texto_relevante_saeb_saepe(
+                f"{href} {texto}", self.palavras_chave
+            ):
+                self._registrar_candidato(
+                    resultados,
+                    url=href,
+                    titulo=texto,
+                    origem="html_links",
+                    sistema_padrao=sistema_padrao,
+                    content_type="application/pdf" if eh_url_pdf_direto(href) else "text/html",
+                )
+            if len(resultados) >= self.max_urls_por_dominio:
+                break
+
+        return list(resultados.values())
+
+    # ------------------------------------------------------------------
+    # Estratégia B: Busca via API opcional (GitHub Secrets) com fallback limpo
+    # ------------------------------------------------------------------
+    def descobrir_por_api_busca_opcional(self) -> list[DescobertaLink]:
+        """Executa consultas configuradas se SEARCH_API_KEY estiver presente no ambiente.
+
+        Provedores suportados (via SEARCH_API_PROVIDER):
+        - "google_cse": Google Custom Search JSON API (exige SEARCH_API_KEY + SEARCH_ENGINE_ID)
+        - "serper": Serper.dev API (exige SEARCH_API_KEY)
+        - "brave": Brave Search API (exige SEARCH_API_KEY)
+
+        Caso SEARCH_API_KEY não esteja configurado, retorna [] silenciosamente (fallback limpo
+        para modo sitemap/RSS/CMS, sem nunca raspar páginas HTML do Google).
+        """
+        api_key = os.getenv("SEARCH_API_KEY", "").strip()
+        provider = os.getenv("SEARCH_API_PROVIDER", "google_cse").strip().lower()
+        cx = os.getenv("SEARCH_ENGINE_ID", "").strip()
+
+        if not api_key:
+            logger.info(
+                "SEARCH_API_KEY não configurado; usando modo gratuito (sitemap/RSS/CMS)."
+            )
+            return []
+
+        consultas = list(self.desc_cfg.get("consultas_busca_opcional", []))
+        max_por_consulta = int(self.desc_cfg.get("max_resultados_por_consulta_api", 10))
+        resultados: dict[str, DescobertaLink] = {}
+
+        for consulta in consultas:
+            try:
+                itens = self._executar_consulta_api(provider, api_key, cx, consulta, max_por_consulta)
+            except Exception as exc:
+                logger.warning("Falha na busca API (%s) para '%s': %s", provider, consulta, exc)
+                continue
+
+            for item in itens:
+                url = item.get("url", "")
+                titulo = item.get("titulo", "")
+                if self._pode_acessar(url):
+                    self._registrar_candidato(
+                        resultados,
+                        url=url,
+                        titulo=titulo,
+                        origem=f"search_api:{provider}",
+                    )
+            if self.delay > 0:
+                time.sleep(min(self.delay, 1.0))
+
+        return list(resultados.values())
+
+    def _executar_consulta_api(
+        self,
+        provider: str,
+        api_key: str,
+        cx: str,
+        consulta: str,
+        max_resultados: int,
+    ) -> list[dict[str, str]]:
+        if provider == "google_cse":
+            if not cx:
+                logger.warning("SEARCH_ENGINE_ID ausente para provider=google_cse; pulando.")
+                return []
+            resp = self.session.get(
+                "https://www.googleapis.com/customsearch/v1",
+                params={"key": api_key, "cx": cx, "q": consulta, "num": min(max_resultados, 10)},
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return [
+                {"url": i.get("link", ""), "titulo": i.get("title", "")}
+                for i in data.get("items", [])
+            ]
+
+        if provider == "serper":
+            resp = self.session.post(
+                "https://google.serper.dev/search",
+                headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+                json={"q": consulta, "num": max_resultados, "gl": "br", "hl": "pt-br"},
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return [
+                {"url": i.get("link", ""), "titulo": i.get("title", "")}
+                for i in data.get("organic", [])
+            ]
+
+        if provider == "brave":
+            resp = self.session.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                headers={"X-Subscription-Token": api_key, "Accept": "application/json"},
+                params={"q": consulta, "count": min(max_resultados, 20), "country": "BR"},
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            web_results = data.get("web", {}).get("results", [])
+            return [
+                {"url": i.get("url", ""), "titulo": i.get("title", "")}
+                for i in web_results
+            ]
+
+        logger.warning("Provedor de busca desconhecido: %s", provider)
+        return []
+
+    # ------------------------------------------------------------------
+    # Execução completa da descoberta ativa
+    # ------------------------------------------------------------------
+    def executar_descoberta(
+        self,
+        fontes_curadas: list[dict[str, Any]] | None = None,
+    ) -> list[DescobertaLink]:
+        """Executa todas as estratégias ativas (seed_domains + fontes curadas + API opcional)."""
+        descobertos: dict[str, DescobertaLink] = {}
+
+        for dom in self.seed_config.get("dominios", []):
+            if not dom.get("ativo", True):
+                continue
+            sistema = dom.get("sistema_padrao", "")
+            estrategias = set(dom.get("estrategias", []))
+
+            if "sitemap" in estrategias:
+                for sm in dom.get("sitemaps", []):
+                    for item in self.descobrir_por_sitemap(sm, sistema_padrao=sistema):
+                        descobertos.setdefault(item.url, item)
+
+            if "rss" in estrategias:
+                for feed in dom.get("feeds_rss", []):
+                    for item in self.descobrir_por_rss(feed, sistema_padrao=sistema):
+                        descobertos.setdefault(item.url, item)
+
+            if "wordpress_api" in estrategias or "cms_api" in estrategias:
+                for api_url in dom.get("cms_apis", []):
+                    for item in self.descobrir_por_cms_api(api_url, sistema_padrao=sistema):
+                        descobertos.setdefault(item.url, item)
+
+            if "html_links" in estrategias and dom.get("base_url"):
+                for item in self.descobrir_links_pagina_html(dom["base_url"], sistema_padrao=sistema):
+                    descobertos.setdefault(item.url, item)
+
+        # Páginas índice cadastradas em config/sources.json
+        for src in fontes_curadas or []:
+            if not src.get("ativa", True):
+                continue
+            url = src.get("url", "")
+            sistema = src.get("sistema", "")
+            if eh_url_pdf_direto(url):
+                self._registrar_candidato(
+                    descobertos,
+                    url=url,
+                    titulo=src.get("nome", ""),
+                    origem="fonte_curada",
+                    sistema_padrao=sistema,
+                    content_type="application/pdf",
+                )
+            else:
+                for item in self.descobrir_links_pagina_html(url, sistema_padrao=sistema):
+                    descobertos.setdefault(item.url, item)
+
+        # Estratégia B (API opcional com fallback limpo)
+        for item in self.descobrir_por_api_busca_opcional():
+            descobertos.setdefault(item.url, item)
+
+        return list(descobertos.values())
