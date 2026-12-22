@@ -1,0 +1,23 @@
+# Núcleo HTTP, parsing e descoberta
+requests>=2.32.3
+beautifulsoup4>=4.12.3
+lxml>=5.3.0
+feedparser>=6.0.11
+
+# Extração híbrida de PDF e processamento de imagens
+PyMuPDF>=1.24.10
+Pillow>=10.4.0
+ImageHash>=4.3.1
+
+# Deduplicação aproximada
+rapidfuzz>=3.9.7
+
+# Geradores de simulados
+WeasyPrint>=62.3
+Jinja2>=3.1.4
+python-docx>=1.1.2
+python-pptx>=1.0.2
+
+# Testes e qualidade
+pytest>=8.3.3
+pytest-cov>=5.0.0

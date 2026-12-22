@@ -1,0 +1,49 @@
+{
+  "descricao": "Fontes públicas iniciais confiáveis (manuais/curadas) para coleta recorrente de cadernos e simulados SAEB/SAEPE.",
+  "fontes": [
+    {
+      "id_fonte": "SRC-INEP-SAEB",
+      "nome": "INEP - Provas e Gabaritos SAEB / Prova Brasil",
+      "url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb/provas-e-gabaritos",
+      "tipo": "pagina_indice",
+      "sistema": "SAEB",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": true
+    },
+    {
+      "id_fonte": "SRC-SAEPE-CAED",
+      "nome": "Portal SAEPE / CAEd Pernambuco - Avaliações e Revistas Pedagógicas",
+      "url": "https://avaliacaoemonitoramentopernambuco.caeddigital.net/",
+      "tipo": "pagina_indice",
+      "sistema": "SAEPE",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": true
+    },
+    {
+      "id_fonte": "SRC-SEE-PE",
+      "nome": "Secretaria de Educação de Pernambuco - Materiais de Apoio SAEPE",
+      "url": "https://portal.educacao.pe.gov.br/",
+      "tipo": "pagina_indice",
+      "sistema": "SAEPE",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "6º ano", "7º ano", "8º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": true
+    },
+    {
+      "id_fonte": "SRC-SEDUC-CE-SPAECE-SAEB",
+      "nome": "SEDUC/CE - Cadernos de Atividades e Descritores SAEB",
+      "url": "https://www.seduc.ce.gov.br/",
+      "tipo": "pagina_indice",
+      "sistema": "SAEB",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": true
+    }
+  ]
+}

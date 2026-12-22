@@ -1,0 +1,510 @@
+{
+  "versao": "1.0",
+  "descricao": "Matriz de Referência SAEB/SAEPE (5º ao 9º ano) - Língua Portuguesa e Matemática.",
+  "descritores": [
+    {
+      "codigo": "LP-5-D01",
+      "codigo_curto": "D1",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Localizar informações explícitas em um texto."
+    },
+    {
+      "codigo": "LP-5-D03",
+      "codigo_curto": "D3",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Inferir o sentido de uma palavra ou expressão."
+    },
+    {
+      "codigo": "LP-5-D04",
+      "codigo_curto": "D4",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Inferir uma informação implícita em um texto."
+    },
+    {
+      "codigo": "LP-5-D05",
+      "codigo_curto": "D5",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Implicações do Suporte, do Gênero e/ou do Enunciador",
+      "descricao": "Interpretar texto com auxílio de material gráfico diverso (propagandas, quadrinhos, foto etc.)."
+    },
+    {
+      "codigo": "LP-5-D06",
+      "codigo_curto": "D6",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Identificar o tema de um texto."
+    },
+    {
+      "codigo": "LP-5-D09",
+      "codigo_curto": "D9",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Implicações do Suporte, do Gênero e/ou do Enunciador",
+      "descricao": "Identificar a finalidade de textos de diferentes gêneros."
+    },
+    {
+      "codigo": "LP-5-D11",
+      "codigo_curto": "D11",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Distinguir um fato da opinião relativa a esse fato."
+    },
+    {
+      "codigo": "LP-5-D12",
+      "codigo_curto": "D12",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Coerência e Coesão no Processamento do Texto",
+      "descricao": "Estabelecer relações lógico-discursivas presentes no texto, marcadas por conjunções, advérbios etc."
+    },
+    {
+      "codigo": "LP-5-D13",
+      "codigo_curto": "D13",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "V. Relações entre Recursos Expressivos e Efeitos de Sentido",
+      "descricao": "Identificar efeitos de ironia ou humor em textos variados."
+    },
+    {
+      "codigo": "LP-5-D14",
+      "codigo_curto": "D14",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "V. Relações entre Recursos Expressivos e Efeitos de Sentido",
+      "descricao": "Identificar o efeito de sentido decorrente do uso da pontuação e de outras notações."
+    },
+    {
+      "codigo": "LP-5-D15",
+      "codigo_curto": "D15",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Relação entre Textos",
+      "descricao": "Reconhecer diferentes formas de tratar uma informação na comparação de textos que tratam do mesmo tema."
+    },
+    {
+      "codigo": "LP-9-D01",
+      "codigo_curto": "D1",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Localizar informações explícitas em um texto."
+    },
+    {
+      "codigo": "LP-9-D03",
+      "codigo_curto": "D3",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Inferir o sentido de uma palavra ou expressão."
+    },
+    {
+      "codigo": "LP-9-D04",
+      "codigo_curto": "D4",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Inferir uma informação implícita em um texto."
+    },
+    {
+      "codigo": "LP-9-D05",
+      "codigo_curto": "D5",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Implicações do Suporte, do Gênero e/ou do Enunciador",
+      "descricao": "Interpretar texto com auxílio de material gráfico diverso (propagandas, quadrinhos, foto etc.)."
+    },
+    {
+      "codigo": "LP-9-D06",
+      "codigo_curto": "D6",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Identificar o tema de um texto."
+    },
+    {
+      "codigo": "LP-9-D07",
+      "codigo_curto": "D7",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Coerência e Coesão no Processamento do Texto",
+      "descricao": "Identificar a tese de um texto."
+    },
+    {
+      "codigo": "LP-9-D08",
+      "codigo_curto": "D8",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Coerência e Coesão no Processamento do Texto",
+      "descricao": "Estabelecer relação entre a tese e os argumentos oferecidos para sustentá-la."
+    },
+    {
+      "codigo": "LP-9-D12",
+      "codigo_curto": "D12",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Implicações do Suporte, do Gênero e/ou do Enunciador",
+      "descricao": "Identificar a finalidade de textos de diferentes gêneros."
+    },
+    {
+      "codigo": "LP-9-D14",
+      "codigo_curto": "D14",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Procedimentos de Leitura",
+      "descricao": "Distinguir um fato da opinião relativa a esse fato."
+    },
+    {
+      "codigo": "LP-9-D15",
+      "codigo_curto": "D15",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Coerência e Coesão no Processamento do Texto",
+      "descricao": "Estabelecer relações lógico-discursivas presentes no texto, marcadas por conjunções, advérbios etc."
+    },
+    {
+      "codigo": "LP-9-D16",
+      "codigo_curto": "D16",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "V. Relações entre Recursos Expressivos e Efeitos de Sentido",
+      "descricao": "Identificar efeitos de ironia ou humor em textos variados."
+    },
+    {
+      "codigo": "LP-9-D18",
+      "codigo_curto": "D18",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "V. Relações entre Recursos Expressivos e Efeitos de Sentido",
+      "descricao": "Reconhecer o efeito de sentido decorrente da escolha de uma determinada palavra ou expressão."
+    },
+    {
+      "codigo": "LP-9-D20",
+      "codigo_curto": "D20",
+      "disciplina": "Língua Portuguesa",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Relação entre Textos",
+      "descricao": "Reconhecer diferentes formas de tratar uma informação na comparação de textos que tratam do mesmo tema."
+    },
+    {
+      "codigo": "MT-5-D01",
+      "codigo_curto": "D1",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Identificar a localização/movimentação de objeto em mapas, croquis e outras representações gráficas."
+    },
+    {
+      "codigo": "MT-5-D02",
+      "codigo_curto": "D2",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Identificar propriedades comuns e diferenças entre poliedros e corpos redondos, relacionando figuras tridimensionais com suas planificações."
+    },
+    {
+      "codigo": "MT-5-D03",
+      "codigo_curto": "D3",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Identificar propriedades comuns e diferenças entre figuras bidimensionais pelo número de lados e tipos de ângulos."
+    },
+    {
+      "codigo": "MT-5-D07",
+      "codigo_curto": "D7",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problemas significativos utilizando unidades de medida padronizadas como km/m/cm/mm, kg/g/mg, l/ml."
+    },
+    {
+      "codigo": "MT-5-D11",
+      "codigo_curto": "D11",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problema envolvendo o cálculo do perímetro de figuras planas, desenhadas em malhas quadriculadas."
+    },
+    {
+      "codigo": "MT-5-D12",
+      "codigo_curto": "D12",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problema envolvendo o cálculo ou estimativa de áreas de figuras planas, desenhadas em malhas quadriculadas."
+    },
+    {
+      "codigo": "MT-5-D13",
+      "codigo_curto": "D13",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Reconhecer e utilizar características do sistema de numeração decimal, tais como agrupamentos e trocas na base 10 e princípio do valor posicional."
+    },
+    {
+      "codigo": "MT-5-D15",
+      "codigo_curto": "D15",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Reconhecer a decomposição de números naturais nas suas diversas ordens."
+    },
+    {
+      "codigo": "MT-5-D17",
+      "codigo_curto": "D17",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Calcular o resultado de uma adição ou subtração de números naturais."
+    },
+    {
+      "codigo": "MT-5-D18",
+      "codigo_curto": "D18",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Calcular o resultado de uma multiplicação ou divisão de números naturais."
+    },
+    {
+      "codigo": "MT-5-D19",
+      "codigo_curto": "D19",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema com números naturais envolvendo diferentes significados da adição ou subtração."
+    },
+    {
+      "codigo": "MT-5-D20",
+      "codigo_curto": "D20",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema com números naturais envolvendo diferentes significados da multiplicação ou divisão."
+    },
+    {
+      "codigo": "MT-5-D24",
+      "codigo_curto": "D24",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Identificar fração como representação que pode estar associada a diferentes significados."
+    },
+    {
+      "codigo": "MT-5-D26",
+      "codigo_curto": "D26",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema envolvendo noções de porcentagem (25%, 50%, 100%)."
+    },
+    {
+      "codigo": "MT-5-D27",
+      "codigo_curto": "D27",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Tratamento da Informação",
+      "descricao": "Ler informações e dados apresentados em tabelas."
+    },
+    {
+      "codigo": "MT-5-D28",
+      "codigo_curto": "D28",
+      "disciplina": "Matemática",
+      "etapa": "5º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Tratamento da Informação",
+      "descricao": "Ler informações e dados apresentados em gráficos (particularmente em gráficos de colunas)."
+    },
+    {
+      "codigo": "MT-9-D01",
+      "codigo_curto": "D1",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Identificar a localização/movimentação de objeto em mapas, croquis e outras representações gráficas."
+    },
+    {
+      "codigo": "MT-9-D03",
+      "codigo_curto": "D3",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Identificar propriedades de triângulos pela comparação de medidas de lados e ângulos."
+    },
+    {
+      "codigo": "MT-9-D08",
+      "codigo_curto": "D8",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Resolver problema utilizando propriedades dos polígonos (soma dos ângulos internos, número de diagonais)."
+    },
+    {
+      "codigo": "MT-9-D10",
+      "codigo_curto": "D10",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "I. Espaço e Forma",
+      "descricao": "Utilizar relações métricas do triângulo retângulo para resolver problemas significativos (Teorema de Pitágoras)."
+    },
+    {
+      "codigo": "MT-9-D12",
+      "codigo_curto": "D12",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problema envolvendo o cálculo de perímetro de figuras planas."
+    },
+    {
+      "codigo": "MT-9-D13",
+      "codigo_curto": "D13",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problema envolvendo o cálculo de área de figuras planas."
+    },
+    {
+      "codigo": "MT-9-D14",
+      "codigo_curto": "D14",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "II. Grandezas e Medidas",
+      "descricao": "Resolver problema envolvendo noções de volume."
+    },
+    {
+      "codigo": "MT-9-D17",
+      "codigo_curto": "D17",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Identificar a localização de números racionais na reta numérica."
+    },
+    {
+      "codigo": "MT-9-D18",
+      "codigo_curto": "D18",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Efetuar cálculos com números inteiros envolvendo as operações (adição, subtração, multiplicação, divisão, potenciação)."
+    },
+    {
+      "codigo": "MT-9-D25",
+      "codigo_curto": "D25",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Efetuar cálculos que envolvam operações com números racionais (adição, subtração, multiplicação, divisão, potenciação)."
+    },
+    {
+      "codigo": "MT-9-D28",
+      "codigo_curto": "D28",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema que envolva porcentagem."
+    },
+    {
+      "codigo": "MT-9-D29",
+      "codigo_curto": "D29",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema que envolva variação proporcional, direta ou inversa, entre grandezas."
+    },
+    {
+      "codigo": "MT-9-D31",
+      "codigo_curto": "D31",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Resolver problema que envolva equação do 2º grau."
+    },
+    {
+      "codigo": "MT-9-D34",
+      "codigo_curto": "D34",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "III. Números e Operações / Álgebra e Funções",
+      "descricao": "Identificar um sistema de equações do 1º grau que expressa um problema."
+    },
+    {
+      "codigo": "MT-9-D36",
+      "codigo_curto": "D36",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Tratamento da Informação",
+      "descricao": "Resolver problema envolvendo informações apresentadas em tabelas e/ou gráficos."
+    },
+    {
+      "codigo": "MT-9-D37",
+      "codigo_curto": "D37",
+      "disciplina": "Matemática",
+      "etapa": "9º ano",
+      "sistema": "SAEB/SAEPE",
+      "tema": "IV. Tratamento da Informação",
+      "descricao": "Associar informações apresentadas em listas e/ou tabelas simples aos gráficos que as representam e vice-versa."
+    }
+  ]
+}

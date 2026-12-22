@@ -1,0 +1,104 @@
+{
+  "projeto": "Banco_Simulados_SAEB_SAEPE",
+  "fuso_horario": "America/Sao_Paulo",
+  "user_agent": "BancoSimuladosSAEBSAEPEBot/1.0 (+https://github.com/SEU_USUARIO/b2; uso educacional publico)",
+  "http": {
+    "timeout_segundos": 25,
+    "max_tentativas": 3,
+    "intervalo_entre_requisicoes_segundos": 1.2,
+    "tamanho_maximo_pdf_mb": 35
+  },
+  "descoberta": {
+    "respeitar_robots_txt": true,
+    "max_urls_por_dominio": 60,
+    "max_profundidade_sitemap": 2,
+    "palavras_chave_relevancia": [
+      "saeb",
+      "saepe",
+      "prova brasil",
+      "simulado",
+      "descritor",
+      "descritores",
+      "avaliacao diagnostica",
+      "avaliação diagnóstica",
+      "lingua portuguesa",
+      "língua portuguesa",
+      "matematica",
+      "matemática",
+      "5o ano",
+      "5º ano",
+      "6o ano",
+      "6º ano",
+      "7o ano",
+      "7º ano",
+      "8o ano",
+      "8º ano",
+      "9o ano",
+      "9º ano",
+      "gabarito",
+      "caderno de questoes",
+      "caderno de questões",
+      "caed"
+    ],
+    "whitelist_autoaprovacao_pdf": [
+      ".gov.br",
+      ".edu.br",
+      "caeddigital.net",
+      "avaliacaoemonitoramentopernambuco.caeddigital.net"
+    ],
+    "dominios_bloqueados_paywall_antibot": [
+      "scribd.com",
+      "docsity.com",
+      "passeidireto.com",
+      "studocu.com",
+      "coursehero.com",
+      "chegg.com",
+      "brainly.com.br",
+      "brainly.com",
+      "slideshare.net",
+      "academia.edu",
+      "researchgate.net",
+      "everand.com",
+      "issuu.com",
+      "calameo.com"
+    ],
+    "consultas_busca_opcional": [
+      "\"SAEB\" \"5º ano\" OR \"9º ano\" simulado matematica descritores filetype:pdf",
+      "\"SAEB\" \"5º ano\" OR \"9º ano\" simulado \"lingua portuguesa\" descritores filetype:pdf",
+      "\"SAEPE\" simulado matematica OR \"lingua portuguesa\" filetype:pdf",
+      "site:gov.br \"SAEB\" OR \"SAEPE\" simulado gabarito filetype:pdf",
+      "site:edu.br \"SAEB\" \"descritores\" questoes gabarito filetype:pdf"
+    ],
+    "max_resultados_por_consulta_api": 10
+  },
+  "images": {
+    "pdf_render_dpi": 300,
+    "format": "png",
+    "crop_padding_pt": 8,
+    "fallback_full_question_png": true,
+    "max_image_bytes_for_sheet_or_repo": 2097152,
+    "label_proximity_pt": 28,
+    "prefer_drive_when_exceeds_bytes": true
+  },
+  "parser": {
+    "min_alternativas": 4,
+    "max_alternativas": 5,
+    "dpi_recorte_png": 300,
+    "margem_recorte_pt": 8,
+    "limiar_desenhos_vetoriais": 4,
+    "status_revisao_inicial": "Pendente Revisão"
+  },
+  "deduplicacao": {
+    "limiar_similaridade_texto": 0.93,
+    "distancia_hamming_dhash_max": 8,
+    "distancia_hamming_phash_max": 8,
+    "tamanho_minimo_texto_fuzzy_sem_imagem": 40,
+    "exigir_assinatura_matematica_igual": true
+  },
+  "simulados": {
+    "cabecalho_padrao": "assets/cabecalho.png",
+    "diretorio_saida": "output/simulados",
+    "apenas_questoes_aprovadas": true,
+    "incluir_pendentes_se_insuficiente": false
+  }
+}

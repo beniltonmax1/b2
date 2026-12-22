@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e3a8a">
+  <title>Banco de Simulados SAEB / SAEPE</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-badge">SB</div>
+      <div>
+        <h1>Banco de Simulados SAEB / SAEPE</h1>
+        <p class="subtitle">Matemática e Língua Portuguesa • 5º ao 9º ano • Deduplicação em 4 camadas</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="connStatus" class="status-pill status-demo">Modo Demonstração</span>
+      <button id="btnSync" class="btn btn-secondary" title="Recarregar dados da planilha">Sincronizar</button>
+      <button id="btnConfig" class="btn btn-primary">Configurações</button>
+    </div>
+  </header>
+
+  <section class="kpi-strip" id="kpiStrip">
+    <div class="kpi-card">
+      <span class="kpi-label">Questões Aprovadas</span>
+      <strong class="kpi-value" id="kpiAprovadas">0</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Pendentes de Revisão</span>
+      <strong class="kpi-value kpi-warn" id="kpiPendentes">0</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Fontes Aguardando Aprovação</span>
+      <strong class="kpi-value kpi-info" id="kpiFontesPendentes">0</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Simulados Gerados</span>
+      <strong class="kpi-value" id="kpiSimulados">0</strong>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="questoes" role="tab">Fila de Questões</button>
+    <button class="tab" data-tab="fontes" role="tab">Fontes Descobertas</button>
+    <button class="tab" data-tab="simulado" role="tab">Montar Simulado</button>
+    <button class="tab" data-tab="historico" role="tab">Simulados &amp; Logs</button>
+  </nav>
+
+  <main class="container">
+    <!-- ABA 1: QUESTÕES -->
+    <section id="tab-questoes" class="tab-panel active">
+      <div class="card filters-bar">
+        <div class="field">
+          <label for="fDisciplina">Disciplina</label>
+          <select id="fDisciplina">
+            <option value="">Todas</option>
+            <option value="Matemática">Matemática</option>
+            <option value="Língua Portuguesa">Língua Portuguesa</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fAno">Ano / Etapa</label>
+          <select id="fAno">
+            <option value="">Todos</option>
+            <option value="5º ano">5º ano</option>
+            <option value="6º ano">6º ano</option>
+            <option value="7º ano">7º ano</option>
+            <option value="8º ano">8º ano</option>
+            <option value="9º ano">9º ano</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fDescritor">Descritor</label>
+          <select id="fDescritor">
+            <option value="">Todos os descritores</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fStatus">Status de Revisão</label>
+          <select id="fStatus">
+            <option value="">Todos</option>
+            <option value="Pendente Revisão" selected>Pendente Revisão</option>
+            <option value="Aprovada">Aprovada</option>
+            <option value="Rejeitada">Rejeitada</option>
+          </select>
+        </div>
+        <div class="field field-grow">
+          <label for="fBusca">Buscar no enunciado</label>
+          <input type="search" id="fBusca" placeholder="Ex.: fração, perímetro, gráfico, D18...">
+        </div>
+      </div>
+
+      <div id="listaQuestoes" class="stack"></div>
+    </section>
+
+    <!-- ABA 2: FONTES DESCOBERTAS -->
+    <section id="tab-fontes" class="tab-panel">
+      <div class="card filters-bar">
+        <div class="field">
+          <label for="fFonteStatus">Status da Fonte</label>
+          <select id="fFonteStatus">
+            <option value="">Todos</option>
+            <option value="Aguardando Aprovação" selected>Aguardando Aprovação</option>
+            <option value="Aprovada">Aprovada</option>
+            <option value="Processada">Processada</option>
+            <option value="Rejeitada">Rejeitada</option>
+          </select>
+        </div>
+        <div class="field field-grow">
+          <label for="fFonteBusca">Filtrar domínio ou título</label>
+          <input type="search" id="fFonteBusca" placeholder="Ex.: gov.br, caeddigital, simulado...">
+        </div>
+      </div>
+      <div id="listaFontes" class="stack"></div>
+    </section>
+
+    <!-- ABA 3: GERAR SIMULADO -->
+    <section id="tab-simulado" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Configurar Novo Simulado</h2>
+          <form id="formSimulado" class="form-grid">
+            <div class="field field-full">
+              <label for="simTitulo">Título do Simulado</label>
+              <input type="text" id="simTitulo" required value="Simulado SAEB/SAEPE — Diagnóstico">
+            </div>
+            <div class="field">
+              <label for="simDisciplina">Disciplina</label>
+              <select id="simDisciplina">
+                <option value="Matemática">Matemática</option>
+                <option value="Língua Portuguesa">Língua Portuguesa</option>
+                <option value="">Ambas</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="simAno">Ano / Etapa</label>
+              <select id="simAno">
+                <option value="5º ano">5º ano</option>
+                <option value="6º ano">6º ano</option>
+                <option value="7º ano">7º ano</option>
+                <option value="8º ano">8º ano</option>
+                <option value="9º ano" selected>9º ano</option>
+                <option value="">Todos</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="simSistema">Sistema</label>
+              <select id="simSistema">
+                <option value="SAEB/SAEPE">SAEB e SAEPE</option>
+                <option value="SAEB">Somente SAEB</option>
+                <option value="SAEPE">Somente SAEPE</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="simQtd">Máximo de questões</label>
+              <input type="number" id="simQtd" min="1" max="100" value="20">
+            </div>
+            <div class="field field-full">
+              <label>Formatos de saída</label>
+              <div class="checkbox-row">
+                <label><input type="checkbox" name="fmt" value="PDF" checked> PDF (Aluno + Professor)</label>
+                <label><input type="checkbox" name="fmt" value="DOCX" checked> Word (.docx)</label>
+                <label><input type="checkbox" name="fmt" value="PPTX" checked> PowerPoint (.pptx)</label>
+              </div>
+            </div>
+            <div class="field field-full">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="simAuto" checked>
+                Atualização automática semanal (<code>SIM</code>): regenerar apenas se houver novas questões nos descritores escolhidos
+              </label>
+            </div>
+            <div class="field field-full">
+              <label>Descritores selecionados</label>
+              <div id="seletorDescritores" class="desc-grid"></div>
+            </div>
+            <div class="field field-full actions-row">
+              <button type="submit" class="btn btn-primary" id="btnDispararSimulado">
+                Disparar Workflow gerar_simulado.yml
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Pré-visualização &amp; Checagem <code>dedupe_selecao()</code></h2>
+          <div id="previewResumo" class="info-banner"></div>
+          <div id="previewQuestoes" class="stack-sm"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 4: HISTÓRICO E LOGS -->
+    <section id="tab-historico" class="tab-panel">
+      <div class="card">
+        <h2>Simulados Gerados</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Título</th>
+                <th>Disciplina / Ano</th>
+                <th>Questões</th>
+                <th>Auto</th>
+                <th>Downloads</th>
+                <th>Última Geração</th>
+              </tr>
+            </thead>
+            <tbody id="tbodySimulados"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 16px;">
+        <h2>Log de Execuções (Monitor Semanal &amp; Deduplicação)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data/Hora</th>
+                <th>Origem</th>
+                <th>Links (Auto)</th>
+                <th>PDFs (Dup C1)</th>
+                <th>Questões Novas</th>
+                <th>Dup C2/C3</th>
+                <th>Dup C4 (Lock)</th>
+                <th>Simulados Reg.</th>
+                <th>Erros</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyLogs"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL DE CONFIGURAÇÕES -->
+  <dialog id="modalConfig" class="modal">
+    <form method="dialog" id="formConfig" class="modal-body">
+      <h2>Conexões (armazenadas apenas neste navegador)</h2>
+      <p class="muted">
+        Nenhum segredo fica salvo no código estático do GitHub Pages. Os tokens ficam somente no
+        <code>localStorage</code> do seu navegador.
+      </p>
+      <div class="field">
+        <label for="cfgAppsUrl">URL do Web App Google Apps Script</label>
+        <input type="url" id="cfgAppsUrl" placeholder="https://script.google.com/macros/s/.../exec">
+      </div>
+      <div class="field">
+        <label for="cfgAppsToken">Token do Apps Script (API_TOKEN)</label>
+        <input type="password" id="cfgAppsToken" placeholder="Seu token secreto">
+      </div>
+      <hr>
+      <div class="grid-2-sm">
+        <div class="field">
+          <label for="cfgGhOwner">GitHub Owner / Usuário</label>
+          <input type="text" id="cfgGhOwner" placeholder="seu-usuario">
+        </div>
+        <div class="field">
+          <label for="cfgGhRepo">Repositório GitHub</label>
+          <input type="text" id="cfgGhRepo" value="b2">
+        </div>
+      </div>
+      <div class="grid-2-sm">
+        <div class="field">
+          <label for="cfgGhBranch">Branch</label>
+          <input type="text" id="cfgGhBranch" value="main">
+        </div>
+        <div class="field">
+          <label for="cfgGhToken">GitHub PAT (permissão Actions: write)</label>
+          <input type="password" id="cfgGhToken" placeholder="github_pat_...">
+        </div>
+      </div>
+      <div class="actions-row" style="justify-content: flex-end; margin-top: 12px;">
+        <button type="button" class="btn btn-secondary" id="btnFecharConfig">Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar e Sincronizar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

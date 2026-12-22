@@ -1,0 +1,100 @@
+{
+  "descricao": "Domínios semente para descoberta ativa via sitemap.xml, feeds RSS/Atom e APIs abertas de CMS (ex.: WordPress REST API).",
+  "dominios": [
+    {
+      "nome": "INEP - Portal SAEB",
+      "dominio": "www.gov.br",
+      "base_url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["sitemap", "html_links"],
+      "sitemaps": [
+        "https://www.gov.br/inep/sitemap.xml.gz",
+        "https://www.gov.br/inep/sitemap.xml"
+      ],
+      "feeds_rss": [],
+      "cms_apis": [],
+      "ativo": true
+    },
+    {
+      "nome": "Portal SAEPE CAEd Digital",
+      "dominio": "avaliacaoemonitoramentopernambuco.caeddigital.net",
+      "base_url": "https://avaliacaoemonitoramentopernambuco.caeddigital.net",
+      "sistema_padrao": "SAEPE",
+      "estrategias": ["sitemap", "html_links"],
+      "sitemaps": [
+        "https://avaliacaoemonitoramentopernambuco.caeddigital.net/sitemap.xml"
+      ],
+      "feeds_rss": [],
+      "cms_apis": [],
+      "ativo": true
+    },
+    {
+      "nome": "Secretaria de Educação de Pernambuco (SEE-PE)",
+      "dominio": "portal.educacao.pe.gov.br",
+      "base_url": "https://portal.educacao.pe.gov.br",
+      "sistema_padrao": "SAEPE",
+      "estrategias": ["sitemap", "rss", "wordpress_api"],
+      "sitemaps": [
+        "https://portal.educacao.pe.gov.br/sitemap_index.xml",
+        "https://portal.educacao.pe.gov.br/sitemap.xml"
+      ],
+      "feeds_rss": [
+        "https://portal.educacao.pe.gov.br/feed/"
+      ],
+      "cms_apis": [
+        "https://portal.educacao.pe.gov.br/wp-json/wp/v2/posts?search=saepe&per_page=20",
+        "https://portal.educacao.pe.gov.br/wp-json/wp/v2/posts?search=saeb&per_page=20",
+        "https://portal.educacao.pe.gov.br/wp-json/wp/v2/media?search=simulado&mime_type=application/pdf&per_page=20"
+      ],
+      "ativo": true
+    },
+    {
+      "nome": "SEDUC Goiás - Revisa Goiás / SAEB",
+      "dominio": "portal.educacao.go.gov.br",
+      "base_url": "https://portal.educacao.go.gov.br",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["sitemap", "wordpress_api"],
+      "sitemaps": [
+        "https://portal.educacao.go.gov.br/sitemap_index.xml"
+      ],
+      "feeds_rss": [
+        "https://portal.educacao.go.gov.br/feed/"
+      ],
+      "cms_apis": [
+        "https://portal.educacao.go.gov.br/wp-json/wp/v2/posts?search=saeb&per_page=20",
+        "https://portal.educacao.go.gov.br/wp-json/wp/v2/media?search=saeb&mime_type=application/pdf&per_page=20"
+      ],
+      "ativo": true
+    },
+    {
+      "nome": "SEDUC Ceará - Materiais SAEB",
+      "dominio": "www.seduc.ce.gov.br",
+      "base_url": "https://www.seduc.ce.gov.br",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["sitemap", "wordpress_api"],
+      "sitemaps": [
+        "https://www.seduc.ce.gov.br/sitemap_index.xml"
+      ],
+      "feeds_rss": [
+        "https://www.seduc.ce.gov.br/feed/"
+      ],
+      "cms_apis": [
+        "https://www.seduc.ce.gov.br/wp-json/wp/v2/posts?search=saeb&per_page=20"
+      ],
+      "ativo": true
+    },
+    {
+      "nome": "Tudo Sala de Aula (requer aprovação manual)",
+      "dominio": "www.tudosaladeaula.com",
+      "base_url": "https://www.tudosaladeaula.com",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["rss"],
+      "sitemaps": [],
+      "feeds_rss": [
+        "https://www.tudosaladeaula.com/feeds/posts/default?alt=rss&q=saeb"
+      ],
+      "cms_apis": [],
+      "ativo": true
+    }
+  ]
+}
