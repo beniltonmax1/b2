@@ -1,0 +1,63 @@
+name: Monitor Semanal de Fontes SAEB/SAEPE
+
+on:
+  schedule:
+    # Todo domingo às 03:00 BRT (UTC-3) => 06:00 UTC
+    # Para alterar o dia/horário, consulte a tabela BRT/UTC no README.md
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Executar em modo simulação (não grava na planilha)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor-fontes-saeb-saepe
+  cancel-in-progress: false
+
+jobs:
+  monitorar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependências do sistema (WeasyPrint)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libffi-dev \
+            libcairo2 libgdk-pixbuf-2.0-0 shared-mime-info fonts-dejavu-core
+
+      - name: Instalar dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Executar pipeline de descoberta, extração e deduplicação
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
+          # Opcionais (fallback automático para sitemap/RSS/CMS se não configurados)
+          SEARCH_API_PROVIDER: ${{ secrets.SEARCH_API_PROVIDER }}
+          SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+          SEARCH_ENGINE_ID: ${{ secrets.SEARCH_ENGINE_ID }}
+        run: |
+          ORIGEM="${{ github.event_name == 'schedule' && 'cron_semanal' || 'manual' }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python -m src.monitor --origem "$ORIGEM" --dry-run
+          else
+            python -m src.monitor --origem "$ORIGEM"
+          fi

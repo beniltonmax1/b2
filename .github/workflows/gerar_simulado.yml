@@ -1,0 +1,89 @@
+name: Gerar Simulado SAEB/SAEPE (PDF, DOCX, PPTX)
+
+on:
+  workflow_dispatch:
+    inputs:
+      titulo:
+        description: "Título do simulado"
+        required: true
+        default: "Simulado SAEB/SAEPE"
+      disciplina:
+        description: "Disciplina (Matemática, Língua Portuguesa ou vazio para ambas)"
+        required: false
+        default: "Matemática"
+      ano_etapa:
+        description: "Ano/Etapa (5º ano a 9º ano)"
+        required: false
+        default: "9º ano"
+      sistema:
+        description: "Sistema (SAEB, SAEPE ou SAEB/SAEPE)"
+        required: false
+        default: "SAEB/SAEPE"
+      descritores:
+        description: "Códigos de descritores separados por vírgula (ex.: MT-9-D18,MT-9-D28)"
+        required: false
+        default: ""
+      quantidade:
+        description: "Quantidade máxima de questões"
+        required: false
+        default: "20"
+      formatos:
+        description: "Formatos separados por vírgula (PDF,DOCX,PPTX)"
+        required: false
+        default: "PDF,DOCX,PPTX"
+      atualizacao_automatica:
+        description: "Regenerar automaticamente no cron semanal se houver novas questões nos descritores?"
+        required: false
+        default: "SIM"
+        type: choice
+        options:
+          - "SIM"
+          - "NAO"
+
+permissions:
+  contents: read
+
+jobs:
+  gerar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependências do sistema (WeasyPrint)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libffi-dev \
+            libcairo2 libgdk-pixbuf-2.0-0 shared-mime-info fonts-dejavu-core
+
+      - name: Instalar dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Gerar arquivos do simulado (com dedupe_selecao)
+        env:
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
+        run: |
+          python -m src.gerar_simulado \
+            --titulo "${{ inputs.titulo }}" \
+            --disciplina "${{ inputs.disciplina }}" \
+            --ano-etapa "${{ inputs.ano_etapa }}" \
+            --sistema "${{ inputs.sistema }}" \
+            --descritores "${{ inputs.descritores }}" \
+            --quantidade "${{ inputs.quantidade }}" \
+            --formatos "${{ inputs.formatos }}" \
+            --atualizacao-automatica "${{ inputs.atualizacao_automatica }}"
+
+      - name: Publicar simulados gerados como Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulado-${{ github.run_id }}
+          path: output/simulados/
+          retention-days: 30
