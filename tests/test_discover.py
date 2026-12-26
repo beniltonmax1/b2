@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from unittest.mock import MagicMock
+
+import requests
 
 from src.discover import (
     ActiveDiscoverer,
+    carregar_json,
     classificar_status_descoberta,
     dominio_bloqueado,
     dominio_em_whitelist,
+    extrair_sitemaps_de_robots,
 )
 
 
@@ -119,3 +125,176 @@ def test_cms_wordpress_api_e_fallback_sem_search_secret(monkeypatch) -> None:
     assert links[0].status == "Aprovada"
     assert links[0].disciplina_sugerida == "Língua Portuguesa"
     assert links[0].ano_sugerido == "5º ano"
+
+
+def test_robots_txt_extrai_sitemaps_e_respeita_escopo_subportal() -> None:
+    robots_pe = (
+        "User-agent: *\n"
+        "Disallow: /wp-admin/\n"
+        "Sitemap: https://portal.educacao.pe.gov.br/wp-sitemap.xml\n"
+    )
+    assert extrair_sitemaps_de_robots(robots_pe, "https://portal.educacao.pe.gov.br/robots.txt") == [
+        "https://portal.educacao.pe.gov.br/wp-sitemap.xml"
+    ]
+
+    robots_gov = "Sitemap: https://www.gov.br/sitemap.xml.gz\nUser-agent: *\nDisallow:\n"
+    session = MagicMock()
+    session.headers = {}
+
+    def fake_get(url, **kwargs):
+        if url == "https://portal.educacao.pe.gov.br/robots.txt":
+            return _mock_response(text=robots_pe)
+        if url == "https://www.gov.br/robots.txt":
+            return _mock_response(text=robots_gov)
+        return _mock_response(status_code=404)
+
+    session.get.side_effect = fake_get
+    disc = ActiveDiscoverer(session=session)
+
+    # Domínio raiz: herda o sitemap declarado no robots.txt
+    sitemaps_pe = disc._coletar_sitemaps_dominio(
+        {"base_url": "https://portal.educacao.pe.gov.br", "sitemaps": []}
+    )
+    assert sitemaps_pe == ["https://portal.educacao.pe.gov.br/wp-sitemap.xml"]
+
+    # Subportal (/inep/...): não puxa sitemap genérico da raiz de outro escopo
+    sitemaps_inep = disc._coletar_sitemaps_dominio(
+        {
+            "base_url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb",
+            "sitemaps": ["https://www.gov.br/inep/sitemap.xml"],
+        }
+    )
+    assert sitemaps_inep == ["https://www.gov.br/inep/sitemap.xml"]
+
+
+def test_sitemap_404_rebaixado_para_info_sem_warning(caplog) -> None:
+    session = MagicMock()
+    session.headers = {}
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/robots.txt"):
+            return _mock_response(status_code=404)
+        resp_404 = _mock_response(status_code=404)
+        resp_404.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            "404 Not Found", response=resp_404
+        )
+        return resp_404
+
+    session.get.side_effect = fake_get
+    disc = ActiveDiscoverer(session=session)
+
+    with caplog.at_level(logging.INFO, logger="src.discover"):
+        links = disc.descobrir_por_sitemap("https://portal.educacao.pe.gov.br/sitemap_index.xml")
+
+    assert links == []
+    assert any(r.levelno == logging.INFO and "404" in r.message for r in caplog.records)
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+def test_ssl_fallback_restrito_somente_ao_host_autorizado(caplog) -> None:
+    chamadas: list[tuple[str, object]] = []
+    html_seduc = '<a href="https://www.seduc.ce.gov.br/arquivos/simulado-saeb-9o-ano-matematica.pdf">Simulado SAEB</a>'
+
+    session = MagicMock()
+    session.headers = {}
+    session.verify = True
+
+    def fake_get(url, **kwargs):
+        verify = kwargs.get("verify", True)
+        chamadas.append((url, verify))
+        if url.endswith("/robots.txt"):
+            return _mock_response(status_code=404)
+        if verify is not False:
+            raise requests.exceptions.SSLError("unable to get local issuer certificate")
+        return _mock_response(text=html_seduc)
+
+    session.get.side_effect = fake_get
+    disc = ActiveDiscoverer(session=session)
+
+    # 1. Host na lista explícita (www.seduc.ce.gov.br): tenta SSL estrito primeiro e só depois fallback
+    with caplog.at_level(logging.WARNING, logger="src.discover"):
+        links_ce = disc.descobrir_links_pagina_html("https://www.seduc.ce.gov.br/", sistema_padrao="SAEB")
+
+    assert len(links_ce) == 1
+    assert links_ce[0].url == "https://www.seduc.ce.gov.br/arquivos/simulado-saeb-9o-ano-matematica.pdf"
+    chamadas_ce = [v for u, v in chamadas if u == "https://www.seduc.ce.gov.br/"]
+    assert len(chamadas_ce) == 2
+    assert chamadas_ce[0] is not False
+    assert chamadas_ce[1] is False
+    assert session.verify is True
+    assert any("www.seduc.ce.gov.br" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+
+    # 2. Outro host NÃO autorizado: nunca tenta verify=False
+    chamadas.clear()
+    links_outro = disc.descobrir_links_pagina_html("https://www.gov.br/inep/saeb", sistema_padrao="SAEB")
+    assert links_outro == []
+    chamadas_outro = [v for u, v in chamadas if u == "https://www.gov.br/inep/saeb"]
+    assert len(chamadas_outro) == 1
+    assert chamadas_outro[0] is not False
+
+
+def test_novas_fontes_config_e_links_drive_e_blogger() -> None:
+    root = Path(__file__).resolve().parent.parent
+    sources = carregar_json(root / "config" / "sources.json")["fontes"]
+    seeds = carregar_json(root / "config" / "seed_domains.json")["dominios"]
+
+    mg_url = "https://avaliacoes.educacao.mg.gov.br/avalia%C3%A7%C3%B5es-nacionais/simulados-saeb"
+    warles_url = "https://profwarles.blogspot.com/"
+
+    src_por_url = {f["url"]: f for f in sources}
+    assert mg_url in src_por_url
+    assert src_por_url[mg_url]["aprovacao_automatica"] is True
+    assert warles_url in src_por_url
+    assert src_por_url[warles_url]["aprovacao_automatica"] is False
+
+    seed_por_base = {d["base_url"]: d for d in seeds}
+    assert mg_url in seed_por_base
+    assert "sitemap" not in seed_por_base[mg_url]["estrategias"]
+    assert warles_url in seed_por_base
+    assert "rss" in seed_por_base[warles_url]["estrategias"]
+
+    # Links externos do Google Drive na página de MG -> Aguardando Aprovação com motivo claro
+    html_mg = """
+    <html><body>
+      <a href="https://drive.google.com/file/d/abc123/view?usp=sharing">5º ano LP</a>
+      <a href="https://drive.google.com/file/d/def456/view?usp=sharing">9º ano MT</a>
+    </body></html>
+    """
+    rss_warles = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Blog do Prof. Warles</title>
+      <item>
+        <title>Simulado SAEB 5º ano Matemática</title>
+        <link>https://profwarles.blogspot.com/2016/03/5-ano-matematica-simulados.html</link>
+        <description>Simulados preparatórios para o SAEB.</description>
+      </item>
+    </channel></rss>
+    """
+
+    session = MagicMock()
+    session.headers = {}
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/robots.txt"):
+            return _mock_response(status_code=404)
+        if url == mg_url:
+            return _mock_response(text=html_mg)
+        return _mock_response(text=rss_warles)
+
+    session.get.side_effect = fake_get
+    disc = ActiveDiscoverer(session=session)
+
+    links_mg = disc.descobrir_links_pagina_html(mg_url, sistema_padrao="SAEB")
+    assert len(links_mg) == 2
+    assert all(item.status == "Aguardando Aprovação" for item in links_mg)
+    assert all("Google Drive/Docs" in item.motivo_status for item in links_mg)
+    assert {item.disciplina_sugerida for item in links_mg} == {"Língua Portuguesa", "Matemática"}
+    assert {item.ano_sugerido for item in links_mg} == {"5º ano", "9º ano"}
+
+    links_warles = disc.descobrir_por_rss(
+        "https://profwarles.blogspot.com/feeds/posts/default?alt=rss&q=saeb&max-results=25",
+        sistema_padrao="SAEB",
+    )
+    assert len(links_warles) == 1
+    assert links_warles[0].status == "Aguardando Aprovação"
+    assert links_warles[0].disciplina_sugerida == "Matemática"
+    assert links_warles[0].ano_sugerido == "5º ano"
