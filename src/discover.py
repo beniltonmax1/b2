@@ -120,6 +120,79 @@ DEFAULT_TERMOS_OUTROS_EXAMES: tuple[str, ...] = (
     "concurso publico",
 )
 
+DEFAULT_TERMOS_ENSINO_MEDIO: tuple[str, ...] = (
+    "ensino médio",
+    "ensino medio",
+    "ensino-medio",
+    "novo ensino médio",
+    "novo ensino medio",
+    "3ª série",
+    "3a serie",
+    "3ª serie",
+    "2ª série",
+    "2a serie",
+    "2ª serie",
+    "1ª série",
+    "1a serie",
+    "1ª serie",
+    "3º ano em",
+    "3o ano em",
+    "2º ano em",
+    "2o ano em",
+    "1º ano em",
+    "1o ano em",
+    "saeb em",
+    "saeb ensino médio",
+    "saeb ensino medio",
+    "saepe em",
+    "saepe ensino médio",
+    "saepe ensino medio",
+    "e.m.",
+    "médio/em",
+    "medio/em",
+)
+
+DEFAULT_TERMOS_ENSINO_SUPERIOR: tuple[str, ...] = (
+    "ensino superior",
+    "educação superior",
+    "educacao superior",
+    "educacao-superior",
+    "censo da educação superior",
+    "censo da educacao superior",
+    "censo superior",
+    "sinaes",
+    "graduação",
+    "graduacao",
+    "pós-graduação",
+    "pos-graduacao",
+    "igc",
+    "cpc",
+    "indicadores de qualidade da educação superior",
+    "indicadores de qualidade da educacao superior",
+    "curso superior",
+    "ies",
+)
+
+DEFAULT_CAMINHOS_BLOQUEADOS_INEP: tuple[str, ...] = (
+    "/noticias",
+    "/noticia",
+    "/assessoria",
+    "/comunicados",
+    "/comunicado",
+    "/enem",
+    "/enamed",
+    "/educacao-superior",
+    "/ensino-medio",
+    "/enade",
+    "/encceja",
+    "/pnd",
+    "/revalida",
+    "/celpe-bras",
+    "/sinaes",
+    "/censo-escolar",
+    "/censo-da-educacao-superior",
+)
+
 DEFAULT_TERMOS_NAVEGACAO: tuple[str, ...] = (
     "ir para o conteúdo",
     "ir para o conteudo",
@@ -253,6 +326,7 @@ def _normalizar_para_filtro(texto: str) -> str:
     decodificado = unquote(texto or "")
     decomp = unicodedata.normalize("NFKD", decodificado)
     sem_acento = "".join(ch for ch in decomp if not unicodedata.combining(ch))
+    sem_acento = sem_acento.replace("°", "o")
     return re.sub(r"\s+", " ", sem_acento.lower()).strip()
 
 
@@ -265,11 +339,16 @@ def encontrar_termo_negativo(texto: str, termos: list[str] | tuple[str, ...]) ->
         t_norm = _normalizar_para_filtro(termo)
         if not t_norm:
             continue
-        # Aceita espaços, hífens ou underscores entre palavras do termo (ex.: termo-de-referencia)
-        partes = [re.escape(p) for p in re.split(r"[\s\-_]+", t_norm) if p]
-        if not partes:
-            continue
-        padrao = r"(?<![a-z0-9])" + r"[\s\-_/]+".join(partes) + r"(?![a-z0-9])"
+        # Preserva "/" explícito (ex.: "medio/em" -> "medio/em" ou "medio / em", nunca "medio em")
+        if "/" in t_norm:
+            blocos_barra = [re.escape(p.strip()) for p in t_norm.split("/") if p.strip()]
+            padrao = r"(?<![a-z0-9])" + r"\s*/\s*".join(blocos_barra) + r"(?![a-z0-9])"
+        else:
+            # Aceita espaços, hífens ou underscores entre palavras do termo (ex.: ensino-medio)
+            partes = [re.escape(p) for p in re.split(r"[\s\-_]+", t_norm) if p]
+            if not partes:
+                continue
+            padrao = r"(?<![a-z0-9])" + r"[\s\-_/]+".join(partes) + r"(?![a-z0-9])"
         if re.search(padrao, alvo):
             return termo
     return None
@@ -293,6 +372,67 @@ def eh_outro_exame_irrelevante(
     """Indica se URL/título refere-se a outros exames/programas (ENEM, ENAMED, PND etc.)."""
     lista = DEFAULT_TERMOS_OUTROS_EXAMES if termos_exames is None else termos_exames
     return encontrar_termo_negativo(f"{url} {titulo}", lista) is not None
+
+
+def eh_ensino_medio_ou_superior(
+    url: str,
+    titulo: str = "",
+    termos_em: list[str] | tuple[str, ...] | None = None,
+    termos_es: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str]:
+    """Indica se URL/título pertence ao Ensino Médio ou Ensino/Educação Superior (fora do EF 5º-9º)."""
+    lista_em = DEFAULT_TERMOS_ENSINO_MEDIO if termos_em is None else termos_em
+    lista_es = DEFAULT_TERMOS_ENSINO_SUPERIOR if termos_es is None else termos_es
+    blob = f"{url} {titulo}"
+    if encontrar_termo_negativo(blob, lista_es) is not None:
+        return True, "Ensino Superior / Educação Superior fora do escopo (foco EF 5º ao 9º ano)."
+    if encontrar_termo_negativo(blob, lista_em) is not None:
+        return True, "Ensino Médio fora do escopo (foco exclusivo EF 5º ao 9º ano)."
+    return False, ""
+
+
+def eh_url_inep_bloqueada(
+    url: str,
+    caminhos_inep: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Bloqueia páginas de notícias, comunicados, assessoria, ENEM, ENAMED, EM e ES no INEP."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower().strip()
+    path_norm = _normalizar_para_filtro(parsed.path or "")
+    eh_inep = (
+        host == "inep.gov.br"
+        or host.endswith(".inep.gov.br")
+        or ((host == "gov.br" or host.endswith(".gov.br")) and (path_norm == "/inep" or path_norm.startswith("/inep/")))
+    )
+    if not eh_inep:
+        return False
+    lista = DEFAULT_CAMINHOS_BLOQUEADOS_INEP if caminhos_inep is None else caminhos_inep
+    for seg in lista:
+        seg_norm = _normalizar_para_filtro(seg)
+        if not seg_norm:
+            continue
+        if seg_norm in path_norm:
+            return True
+    return False
+
+
+def eh_etapa_ou_exame_bloqueado(
+    url: str,
+    titulo: str = "",
+    termos_exames: list[str] | tuple[str, ...] | None = None,
+    termos_em: list[str] | tuple[str, ...] | None = None,
+    termos_es: list[str] | tuple[str, ...] | None = None,
+    caminhos_inep: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str]:
+    """Verifica de forma unificada se URL/título é de outro exame, Ensino Médio, Superior ou INEP bloqueado."""
+    if eh_url_inep_bloqueada(url, caminhos_inep):
+        return True, "URL do INEP em seção bloqueada (notícias/assessoria/comunicados/ENEM/ENAMED/EM/ES)."
+    if eh_outro_exame_irrelevante(url, titulo, termos_exames):
+        return True, "Outro exame/programa fora do escopo SAEB/SAEPE."
+    eh_etapa, motivo_etapa = eh_ensino_medio_ou_superior(url, titulo, termos_em, termos_es)
+    if eh_etapa:
+        return True, motivo_etapa
+    return False, ""
 
 
 def eh_link_navegacao_ou_generico(
@@ -404,7 +544,8 @@ def classificar_status_descoberta(
 ) -> tuple[str, str]:
     """Determina status de aprovação para a aba Fontes_Descobertas.
 
-    - Domínios bloqueados ou documentos administrativos/licitatórios -> "Bloqueada";
+    - Domínios bloqueados, documentos administrativos/licitatórios, Ensino Médio,
+      Ensino Superior ou notícias/exames bloqueados do INEP -> "Bloqueada";
     - PDF público direto em domínio oficial da whitelist -> "Aprovada";
     - Demais URLs públicas -> "Aguardando Aprovação".
     """
@@ -412,6 +553,9 @@ def classificar_status_descoberta(
         return "Bloqueada", "Domínio em lista de bloqueio (paywall/login/anti-bot)."
     if eh_link_administrativo(url, titulo, termos_administrativos):
         return "Bloqueada", "Documento administrativo/licitatório rejeitado pelo filtro negativo."
+    bloqueado_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(url, titulo)
+    if bloqueado_etapa:
+        return "Bloqueada", motivo_etapa
     if eh_pdf_direto and dominio_em_whitelist(url, whitelist):
         return "Aprovada", "Aprovação automática: PDF público direto em domínio oficial whitelist."
     if eh_pdf_direto:
@@ -563,6 +707,15 @@ class ActiveDiscoverer:
         self.termos_outros_exames = list(
             self.desc_cfg.get("termos_negativos_outros_exames", DEFAULT_TERMOS_OUTROS_EXAMES)
         )
+        self.termos_ensino_medio = list(
+            self.desc_cfg.get("termos_negativos_ensino_medio", DEFAULT_TERMOS_ENSINO_MEDIO)
+        )
+        self.termos_ensino_superior = list(
+            self.desc_cfg.get("termos_negativos_ensino_superior", DEFAULT_TERMOS_ENSINO_SUPERIOR)
+        )
+        self.caminhos_bloqueados_inep = list(
+            self.desc_cfg.get("caminhos_bloqueados_inep", DEFAULT_CAMINHOS_BLOQUEADOS_INEP)
+        )
         self.termos_navegacao = list(
             self.desc_cfg.get("termos_navegacao_irrelevantes", DEFAULT_TERMOS_NAVEGACAO)
         )
@@ -667,7 +820,15 @@ class ActiveDiscoverer:
         if eh_link_administrativo(url_limpa, titulo, self.termos_administrativos):
             logger.info("Link administrativo/licitatório descartado na descoberta: %s", url_limpa)
             return
-        if eh_outro_exame_irrelevante(url_limpa, titulo, self.termos_outros_exames):
+        bloqueado_etapa, _motivo_etapa = eh_etapa_ou_exame_bloqueado(
+            url_limpa,
+            titulo=titulo,
+            termos_exames=self.termos_outros_exames,
+            termos_em=self.termos_ensino_medio,
+            termos_es=self.termos_ensino_superior,
+            caminhos_inep=self.caminhos_bloqueados_inep,
+        )
+        if bloqueado_etapa:
             return
 
         eh_pdf = eh_url_pdf_direto(url_limpa, content_type)
@@ -751,6 +912,16 @@ class ActiveDiscoverer:
                     continue
                 if len(resultados) >= self.max_urls_por_dominio:
                     break
+                # Ignora sub-sitemaps de Ensino Médio, Ensino Superior, ENEM ou notícias do INEP
+                bloq_sub, _ = eh_etapa_ou_exame_bloqueado(
+                    loc,
+                    termos_exames=self.termos_outros_exames,
+                    termos_em=self.termos_ensino_medio,
+                    termos_es=self.termos_ensino_superior,
+                    caminhos_inep=self.caminhos_bloqueados_inep,
+                )
+                if bloq_sub:
+                    continue
                 # Prioriza sub-sitemaps relevantes ou genéricos
                 sub_links = self.descobrir_por_sitemap(
                     loc, sistema_padrao=sistema_padrao, profundidade=profundidade + 1

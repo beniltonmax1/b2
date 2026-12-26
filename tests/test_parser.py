@@ -32,6 +32,7 @@ from src.parser import (
     ImageExtractionConfig,
     PDFQuestionParser,
     detectar_documento_administrativo,
+    detectar_etapa_bloqueada,
     extrair_descritor_texto,
     extrair_imagens_html_originais,
     extrair_mapa_gabarito,
@@ -337,3 +338,52 @@ def test_parsear_bloco_rejeita_alineas_juridicas_e_remove_cabecalho_governo() ->
     assert "SECRETARIA DE EDUCAÇÃO" not in enun
     assert "50 litros" in enun
     assert len(alts) == 4
+
+
+def test_parser_bloqueia_ensino_medio_e_superior_sem_gerar_png(tmp_path: Path) -> None:
+    """Regressão: PDFs de Ensino Médio (3ª série EM) e Educação Superior (ENADE) retornam [] sem PNG."""
+    def _criar_pdf_com_figura(cabecalho: str) -> bytes:
+        doc = fitz.open()
+        p = doc.new_page(width=595, height=842)
+        p.insert_text((50, 45), cabecalho, fontsize=12)
+        p.insert_text((50, 85), "Questão 01 (D18) Observe o gráfico abaixo e calcule o resultado:", fontsize=11)
+        shape = p.new_shape()
+        shape.draw_rect(fitz.Rect(80, 110, 260, 210))
+        shape.finish(color=(0.1, 0.2, 0.5), fill=(0.9, 0.9, 1.0), width=1.5)
+        shape.commit()
+        p.insert_text((50, 240), "A) 10", fontsize=11)
+        p.insert_text((50, 260), "B) 20", fontsize=11)
+        p.insert_text((50, 280), "C) 30", fontsize=11)
+        p.insert_text((50, 300), "D) 40", fontsize=11)
+        raw = doc.tobytes()
+        doc.close()
+        return raw
+
+    parser = PDFQuestionParser()
+
+    # 1. Ensino Médio (3ª série EM) -> bloqueado antes da extração/PNG
+    pdf_em = _criar_pdf_com_figura("SIMULADO SAEB 3ª SÉRIE EM - MATEMÁTICA")
+    q_em = parser.extrair_de_bytes(
+        pdf_bytes=pdf_em,
+        fonte_principal="https://portal.educacao.pe.gov.br/saeb-3a-serie-em.pdf",
+        diretorio_recortes=tmp_path,
+    )
+    assert q_em == []
+    assert list(tmp_path.glob("*.png")) == []
+
+    # 2. Educação Superior / ENADE -> bloqueado antes da extração/PNG
+    pdf_es = _criar_pdf_com_figura("EDUCAÇÃO SUPERIOR / ENADE - AVALIAÇÃO DE GRADUAÇÃO")
+    q_es = parser.extrair_de_bytes(
+        pdf_bytes=pdf_es,
+        fonte_principal="https://www.gov.br/inep/enade-educacao-superior.pdf",
+        diretorio_recortes=tmp_path,
+    )
+    assert q_es == []
+    assert list(tmp_path.glob("*.png")) == []
+
+    # 3. Ensino Fundamental 9º ano (inclusive com "valor médio em matemática") NÃO é bloqueado
+    bloq_ef, _, _ = detectar_etapa_bloqueada(
+        "SIMULADO SAEB - 9º ANO - Questão 01 Calcule o valor médio em matemática das notas.",
+        fonte_nome="https://portal.educacao.pe.gov.br/simulado-saeb-9o-ano-matematica.pdf",
+    )
+    assert bloq_ef is False

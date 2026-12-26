@@ -143,6 +143,67 @@ _TERMOS_ADMIN_GERAIS_PDF: tuple[str, ...] = (
     "malotes de lona",
 )
 
+# Termos de Ensino Médio fora do foco exclusivo (Ensino Fundamental 5º ao 9º ano)
+_TERMOS_ENSINO_MEDIO_PDF: tuple[str, ...] = (
+    "ensino medio",
+    "novo ensino medio",
+    "3a serie",
+    "2a serie",
+    "1a serie",
+    "3o ano em",
+    "2o ano em",
+    "1o ano em",
+    "saeb em",
+    "saeb ensino medio",
+    "saepe em",
+    "saepe ensino medio",
+    "e.m.",
+    "medio/em",
+)
+
+# Termos de Ensino Superior / Educação Superior fora do foco exclusivo (EF 5º ao 9º ano)
+_TERMOS_ENSINO_SUPERIOR_PDF: tuple[str, ...] = (
+    "ensino superior",
+    "educacao superior",
+    "censo da educacao superior",
+    "censo superior",
+    "sinaes",
+    "graduacao",
+    "pos-graduacao",
+    "igc",
+    "cpc",
+    "indicadores de qualidade da educacao superior",
+    "curso superior",
+    "ies",
+    "enade",
+    "enem",
+    "enamed",
+)
+
+# Termos inequívocos que caracterizam EM/ES mesmo fora do cabeçalho
+_TERMOS_ETAPA_INEQUIVOCOS_PDF: tuple[str, ...] = (
+    "novo ensino medio",
+    "saeb em",
+    "saeb ensino medio",
+    "saepe em",
+    "saepe ensino medio",
+    "3a serie",
+    "2a serie",
+    "1a serie",
+    "3o ano em",
+    "e.m.",
+    "medio/em",
+    "ensino superior",
+    "educacao superior",
+    "censo da educacao superior",
+    "censo superior",
+    "sinaes",
+    "indicadores de qualidade da educacao superior",
+    "enade",
+    "enem",
+    "enamed",
+)
+
 # Padrão de alternativa (A), (A), A., a), A -
 _ALTERNATIVA_RE = re.compile(
     r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
@@ -496,11 +557,78 @@ def _normalizar_sem_acento(texto: str) -> str:
 
 def _contem_termo_palavra(texto_norm: str, termo: str) -> bool:
     t_norm = _normalizar_sem_acento(termo)
+    if not t_norm:
+        return False
+    if "/" in t_norm:
+        blocos = [re.escape(p.strip()) for p in t_norm.split("/") if p.strip()]
+        padrao = r"(?<![a-z0-9])" + r"\s*/\s*".join(blocos) + r"(?![a-z0-9])"
+        return bool(re.search(padrao, texto_norm))
     partes = [re.escape(p) for p in re.split(r"[\s\-_]+", t_norm) if p]
     if not partes:
         return False
     padrao = r"(?<![a-z0-9])" + r"[\s\-_/]+".join(partes) + r"(?![a-z0-9])"
     return bool(re.search(padrao, texto_norm))
+
+
+def detectar_etapa_bloqueada(
+    texto_completo: str,
+    fonte_nome: str = "",
+    termos_em: list[str] | tuple[str, ...] | None = None,
+    termos_es: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str, list[str]]:
+    """Detecta PDFs de Ensino Médio, Ensino Superior ou ENEM/ENAMED antes da extração/PNG.
+
+    Preserva arquivos válidos do Ensino Fundamental (5º ao 9º ano).
+    Retorna `(eh_bloqueado, categoria, termos_detectados)`.
+    """
+    lista_em = list(_TERMOS_ENSINO_MEDIO_PDF)
+    for t in termos_em or ():
+        tn = _normalizar_sem_acento(t)
+        if tn and tn not in lista_em:
+            lista_em.append(tn)
+
+    lista_es = list(_TERMOS_ENSINO_SUPERIOR_PDF)
+    for t in termos_es or ():
+        tn = _normalizar_sem_acento(t)
+        if tn and tn not in lista_es:
+            lista_es.append(tn)
+
+    # 1. Verifica URL/nome do arquivo da fonte
+    fonte_norm = _normalizar_sem_acento(fonte_nome)
+    if fonte_norm:
+        achados_es_f = [t for t in lista_es if _contem_termo_palavra(fonte_norm, t)]
+        if achados_es_f:
+            return True, "ensino_superior", [f"fonte:{t}" for t in achados_es_f]
+        achados_em_f = [t for t in lista_em if _contem_termo_palavra(fonte_norm, t)]
+        if achados_em_f:
+            return True, "ensino_medio", [f"fonte:{t}" for t in achados_em_f]
+
+    texto_norm = _normalizar_sem_acento(texto_completo)
+    if not texto_norm:
+        return False, "", []
+
+    # 2. Verifica capa/cabeçalho do documento (primeiros 2.500 chars)
+    cabecalho_norm = texto_norm[:2500]
+    achados_es_cab = [t for t in lista_es if _contem_termo_palavra(cabecalho_norm, t)]
+    if achados_es_cab:
+        return True, "ensino_superior", achados_es_cab
+    achados_em_cab = [t for t in lista_em if _contem_termo_palavra(cabecalho_norm, t)]
+    if achados_em_cab:
+        return True, "ensino_medio", achados_em_cab
+
+    # 3. Verifica termos inequívocos no corpo completo
+    achados_ineq = [
+        t for t in _TERMOS_ETAPA_INEQUIVOCOS_PDF if _contem_termo_palavra(texto_norm, t)
+    ]
+    if achados_ineq:
+        cat = (
+            "ensino_superior"
+            if any(t in lista_es for t in achados_ineq)
+            else "ensino_medio"
+        )
+        return True, cat, achados_ineq
+
+    return False, "", []
 
 
 def detectar_documento_administrativo(
@@ -824,6 +952,12 @@ class PDFQuestionParser:
         self.termos_administrativos = list(
             self.settings.get("descoberta", {}).get("termos_negativos_administrativos", [])
         )
+        self.termos_ensino_medio = list(
+            self.settings.get("descoberta", {}).get("termos_negativos_ensino_medio", [])
+        )
+        self.termos_ensino_superior = list(
+            self.settings.get("descoberta", {}).get("termos_negativos_ensino_superior", [])
+        )
 
         self.matriz: list[dict[str, Any]] = []
         if Path(matriz_path).exists():
@@ -866,6 +1000,23 @@ class PDFQuestionParser:
                     "PDF rejeitado pelo filtro administrativo antes da extração (%s): termos=%s",
                     fonte_principal or sha_pdf[:12],
                     ", ".join(termos_admin[:6]),
+                )
+                return []
+
+            # Filtro negativo pré-extração: bloqueia Ensino Médio, Ensino Superior e ENEM/ENAMED
+            # antes de extrair qualquer questão ou gerar/subir recortes PNG.
+            eh_etapa_bloq, cat_bloq, termos_etapa = detectar_etapa_bloqueada(
+                texto_completo,
+                fonte_nome=fonte_principal,
+                termos_em=self.termos_ensino_medio,
+                termos_es=self.termos_ensino_superior,
+            )
+            if eh_etapa_bloq:
+                logger.warning(
+                    "PDF rejeitado pelo filtro de etapa/exame (%s) antes da extração (%s): termos=%s",
+                    cat_bloq,
+                    fonte_principal or sha_pdf[:12],
+                    ", ".join(termos_etapa[:6]),
                 )
                 return []
 

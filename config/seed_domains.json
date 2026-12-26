@@ -2,14 +2,13 @@
   "descricao": "Domínios semente para descoberta ativa via sitemap.xml, feeds RSS/Atom e APIs abertas de CMS (ex.: WordPress REST API).",
   "dominios": [
     {
-      "nome": "INEP - Portal SAEB",
+      "nome": "INEP - Portal SAEB (Ensino Fundamental)",
       "dominio": "www.gov.br",
       "base_url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb",
       "sistema_padrao": "SAEB",
-      "estrategias": ["sitemap", "html_links"],
-      "sitemaps": [
-        "https://www.gov.br/inep/sitemap.xml"
-      ],
+      "estrategias": ["html_links"],
+      "sitemaps": [],
+      "usar_sitemaps_robots": false,
       "feeds_rss": [],
       "cms_apis": [],
       "ativo": true

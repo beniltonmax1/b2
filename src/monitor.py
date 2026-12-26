@@ -33,7 +33,12 @@ from src.dedupe import (
     sha256_bytes,
     verificar_duplicata_questao,
 )
-from src.discover import ActiveDiscoverer, carregar_json, eh_link_administrativo
+from src.discover import (
+    ActiveDiscoverer,
+    carregar_json,
+    eh_etapa_ou_exame_bloqueado,
+    eh_link_administrativo,
+)
 from src.parser import PDFQuestionParser
 from src.sheets_client import AppsScriptClient
 
@@ -360,6 +365,14 @@ class MonitorPipeline:
                 if eh_link_administrativo(url, titulo_fonte):
                     logger.info(
                         "[Filtro administrativo] Ignorando PDF administrativo/licitatório aprovado anteriormente: %s",
+                        url,
+                    )
+                    continue
+                bloq_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(url, titulo_fonte)
+                if bloq_etapa:
+                    logger.info(
+                        "[Filtro etapa/exame] Ignorando PDF fora do foco EF 5º-9º (%s): %s",
+                        motivo_etapa,
                         url,
                     )
                     continue

@@ -14,9 +14,11 @@ from src.discover import (
     classificar_status_descoberta,
     dominio_bloqueado,
     dominio_em_whitelist,
+    eh_ensino_medio_ou_superior,
     eh_link_administrativo,
     eh_link_navegacao_ou_generico,
     eh_outro_exame_irrelevante,
+    eh_url_inep_bloqueada,
     extrair_sitemaps_de_robots,
 )
 
@@ -359,3 +361,63 @@ def test_filtro_negativo_rejeita_edital_licitacao_outros_exames_e_menus() -> Non
         "https://www.gov.br/inep/arquivos/caderno-simulado-saeb-9o-ano-matematica.pdf"
     ]
     assert links[0].status == "Aprovada"
+
+
+def test_bloqueia_ensino_medio_superior_e_noticias_inep_preservando_fundamental() -> None:
+    whitelist = [".gov.br", ".edu.br", "caeddigital.net"]
+    bloqueados = ["scribd.com"]
+
+    # 1. Ensino Médio bloqueado (URLs e títulos variados)
+    casos_em = [
+        ("https://portal.educacao.pe.gov.br/uploads/saeb-3a-serie-em.pdf", "SAEB 3ª série EM"),
+        ("https://portal.educacao.go.gov.br/ensino-medio/simulado.pdf", "Novo Ensino Médio"),
+        ("https://portal.educacao.pe.gov.br/uploads/simulado-2a-serie.pdf", "2ª série - E.M."),
+        ("https://portal.educacao.pe.gov.br/uploads/simulado-1a-serie.pdf", "1ª série Médio/EM"),
+        ("https://portal.educacao.pe.gov.br/uploads/simulado-3o-ano-em.pdf", "SAEB Ensino Médio"),
+    ]
+    for url, titulo in casos_em:
+        eh_bloq, _ = eh_ensino_medio_ou_superior(url, titulo)
+        assert eh_bloq is True
+        st, _ = classificar_status_descoberta(url, True, whitelist, bloqueados, titulo=titulo)
+        assert st == "Bloqueada"
+
+    # 2. Ensino Superior / Educação Superior bloqueado
+    casos_es = [
+        ("https://www.gov.br/inep/uploads/enade-2026.pdf", "Educação Superior / ENADE"),
+        ("https://www.gov.br/inep/uploads/censo-superior.pdf", "Censo da Educação Superior SINAES"),
+        ("https://portal.educacao.pe.gov.br/uploads/graduacao-ies.pdf", "Indicadores IGC e CPC IES"),
+        ("https://portal.educacao.pe.gov.br/uploads/pos-graduacao.pdf", "Curso Superior"),
+    ]
+    for url, titulo in casos_es:
+        eh_bloq, _ = eh_ensino_medio_ou_superior(url, titulo)
+        assert eh_bloq is True
+        st, _ = classificar_status_descoberta(url, True, whitelist, bloqueados, titulo=titulo)
+        assert st == "Bloqueada"
+
+    # 3. Notícias, comunicados, assessoria, ENEM e ENAMED no INEP bloqueados
+    urls_inep_bloq = [
+        "https://www.gov.br/inep/pt-br/assessoria-de-comunicacao/noticias/enem/enem-2026",
+        "https://www.gov.br/inep/pt-br/comunicados/enamed-2026",
+        "https://portal.inep.gov.br/educacao-superior/enade",
+        "https://www.gov.br/inep/pt-br/areas-de-atuacao/ensino-medio/saeb",
+    ]
+    for u in urls_inep_bloq:
+        assert eh_url_inep_bloqueada(u) is True
+        st, _ = classificar_status_descoberta(u, True, whitelist, bloqueados)
+        assert st == "Bloqueada"
+
+    # 4. Ensino Fundamental (5º ao 9º ano) preservado — inclusive frase com "médio em"
+    url_ef = "https://www.gov.br/inep/arquivos/caderno-saeb-9o-ano-matematica.pdf"
+    titulo_ef = "Simulado SAEB 9º ano - Cálculo do valor médio em Matemática"
+    eh_bloq_ef, _ = eh_ensino_medio_ou_superior(url_ef, titulo_ef)
+    assert eh_bloq_ef is False
+    assert eh_url_inep_bloqueada(url_ef) is False
+    st_ef, _ = classificar_status_descoberta(url_ef, True, whitelist, bloqueados, titulo=titulo_ef)
+    assert st_ef == "Aprovada"
+
+    # 5. Seed do INEP não inclui mais sitemap de notícias
+    root = Path(__file__).resolve().parent.parent
+    seeds = carregar_json(root / "config" / "seed_domains.json")["dominios"]
+    seed_inep = next(d for d in seeds if "gov.br/inep" in d.get("base_url", ""))
+    assert seed_inep["sitemaps"] == []
+    assert "sitemap" not in seed_inep["estrategias"]
