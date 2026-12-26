@@ -24,7 +24,9 @@ import os
 import re
 import time
 import urllib.robotparser
+import warnings
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -34,11 +36,25 @@ import feedparser
 import requests
 from bs4 import BeautifulSoup
 
+try:
+    import certifi
+except ImportError:  # pragma: no cover
+    certifi = None
+
+try:
+    from urllib3.exceptions import InsecureRequestWarning
+except ImportError:  # pragma: no cover
+    InsecureRequestWarning = Warning
+
 logger = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SETTINGS_PATH = ROOT_DIR / "config" / "settings.json"
 DEFAULT_SEED_DOMAINS_PATH = ROOT_DIR / "config" / "seed_domains.json"
+
+# Lista restrita de hosts legados que permitem fallback pontual de leitura em caso de SSLError.
+# Nunca afeta outros domínios, nunca altera session.verify globalmente e nunca afeta o Apps Script.
+DEFAULT_SSL_FALLBACK_HOSTS: tuple[str, ...] = ("www.seduc.ce.gov.br",)
 
 
 @dataclass
@@ -121,11 +137,13 @@ def inferir_metadados_link(url: str, titulo: str, sistema_padrao: str = "") -> t
     else:
         sistema = sistema_padrao or "SAEB/SAEPE"
 
-    tem_mat = any(k in blob for k in ("matematica", "matemática", "mat-", "_mat", "mt-"))
+    tem_mat = any(k in blob for k in ("matematica", "matemática", "mat-", "_mat", "mt-")) or bool(
+        re.search(r"\bmt\b", blob)
+    )
     tem_lp = any(
         k in blob
         for k in ("portuguesa", "portugues", "português", "leitura", "lp-", "_lp")
-    )
+    ) or bool(re.search(r"\blp\b", blob))
     if tem_mat and tem_lp:
         disciplina = "Matemática e Língua Portuguesa"
     elif tem_mat:
@@ -162,42 +180,106 @@ def classificar_status_descoberta(
         return "Aprovada", "Aprovação automática: PDF público direto em domínio oficial whitelist."
     if eh_pdf_direto:
         return "Aguardando Aprovação", "PDF fora da whitelist oficial; requer aprovação humana."
+    host = extrair_dominio(url)
+    if host in ("drive.google.com", "docs.google.com"):
+        return (
+            "Aguardando Aprovação",
+            "Link externo (Google Drive/Docs); requer verificação e envio manual do PDF para Entrada_PDFs.",
+        )
+    path_lower = (urlparse(url).path or "").lower()
+    if path_lower.endswith((".docx", ".doc")):
+        return (
+            "Aguardando Aprovação",
+            "Arquivo não-PDF (DOC/DOCX); requer revisão/conversão manual para PDF em Entrada_PDFs.",
+        )
     return "Aguardando Aprovação", "Link HTML/página (não é PDF direto); requer aprovação humana."
 
 
-class RobotsCache:
-    """Cache de parsers robots.txt por origem (esquema + host)."""
+def obter_ca_bundle() -> str | bool:
+    """Retorna o caminho do bundle CA do certifi quando disponível; caso contrário True."""
+    if certifi is not None:
+        caminho = certifi.where()
+        if caminho and Path(caminho).is_file():
+            return caminho
+    return True
 
-    def __init__(self, user_agent: str, session: requests.Session, timeout: int = 15) -> None:
+
+def extrair_sitemaps_de_robots(texto_robots: str, robots_url: str) -> list[str]:
+    """Extrai URLs de diretivas `Sitemap:` declaradas em um arquivo robots.txt."""
+    encontrados: list[str] = []
+    vistos: set[str] = set()
+    for linha in (texto_robots or "").splitlines():
+        limpa = linha.split("#", 1)[0].strip()
+        match = re.match(r"^sitemap\s*:\s*(\S+)$", limpa, flags=re.IGNORECASE)
+        if not match:
+            continue
+        url_resolvida = urljoin(robots_url, match.group(1).strip())
+        if url_resolvida.startswith(("http://", "https://")) and url_resolvida not in vistos:
+            vistos.add(url_resolvida)
+            encontrados.append(url_resolvida)
+    return encontrados
+
+
+class RobotsCache:
+    """Cache de parsers robots.txt e sitemaps declarados por origem (esquema + host)."""
+
+    def __init__(
+        self,
+        user_agent: str,
+        session: requests.Session,
+        timeout: int = 15,
+        http_get: Callable[..., requests.Response] | None = None,
+    ) -> None:
         self.user_agent = user_agent
         self.session = session
         self.timeout = timeout
+        self._http_get = http_get or session.get
         self._cache: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._sitemaps: dict[str, list[str]] = {}
 
-    def permitido(self, url: str) -> bool:
+    @staticmethod
+    def _extrair_origem(url: str) -> str:
         parsed = urlparse(url)
         if not parsed.scheme or not parsed.netloc:
-            return False
-        origem = f"{parsed.scheme}://{parsed.netloc}"
-        if origem not in self._cache:
-            rp = urllib.robotparser.RobotFileParser()
-            robots_url = f"{origem}/robots.txt"
-            try:
-                resp = self.session.get(robots_url, timeout=self.timeout)
-                if resp.status_code == 200 and resp.text:
-                    rp.parse(resp.text.splitlines())
-                    self._cache[origem] = rp
-                else:
-                    # Sem robots.txt (404 etc.): permitido por convenção padrão
-                    self._cache[origem] = None
-            except Exception as exc:  # pragma: no cover - falhas transitórias de rede
-                logger.warning("Falha ao ler robots.txt de %s: %s", origem, exc)
-                self._cache[origem] = None
+            return ""
+        return f"{parsed.scheme}://{parsed.netloc}"
 
+    def _carregar(self, origem: str) -> None:
+        if origem in self._cache:
+            return
+        rp = urllib.robotparser.RobotFileParser()
+        robots_url = f"{origem}/robots.txt"
+        self._sitemaps[origem] = []
+        try:
+            resp = self._http_get(robots_url, timeout=self.timeout)
+            if resp.status_code == 200 and resp.text:
+                rp.parse(resp.text.splitlines())
+                self._cache[origem] = rp
+                self._sitemaps[origem] = extrair_sitemaps_de_robots(resp.text, robots_url)
+            else:
+                # Sem robots.txt (404/403 etc.): permitido por convenção padrão
+                self._cache[origem] = None
+        except Exception as exc:  # pragma: no cover - falhas transitórias de rede
+            logger.warning("Falha ao ler robots.txt de %s: %s", origem, exc)
+            self._cache[origem] = None
+
+    def permitido(self, url: str) -> bool:
+        origem = self._extrair_origem(url)
+        if not origem:
+            return False
+        self._carregar(origem)
         parser = self._cache[origem]
         if parser is None:
             return True
         return parser.can_fetch(self.user_agent, url)
+
+    def obter_sitemaps(self, url: str) -> list[str]:
+        """Retorna as URLs de sitemap declaradas no robots.txt da origem da URL."""
+        origem = self._extrair_origem(url)
+        if not origem:
+            return []
+        self._carregar(origem)
+        return list(self._sitemaps.get(origem, []))
 
 
 class ActiveDiscoverer:
@@ -220,7 +302,21 @@ class ActiveDiscoverer:
 
         self.session = session or requests.Session()
         self.session.headers.update({"User-Agent": self.user_agent})
-        self.robots = RobotsCache(self.user_agent, self.session, timeout=min(self.timeout, 15))
+
+        self.ca_bundle: str | bool = obter_ca_bundle()
+        hosts_fallback_cfg = self.desc_cfg.get("ssl_fallback_hosts_leitura")
+        if hosts_fallback_cfg is None:
+            hosts_fallback_cfg = DEFAULT_SSL_FALLBACK_HOSTS
+        self.ssl_fallback_hosts: set[str] = {
+            str(h).lower().strip() for h in hosts_fallback_cfg if str(h).strip()
+        }
+
+        self.robots = RobotsCache(
+            self.user_agent,
+            self.session,
+            timeout=min(self.timeout, 15),
+            http_get=self._http_get,
+        )
 
         self.palavras_chave = list(self.desc_cfg.get("palavras_chave_relevancia", []))
         self.whitelist = list(self.desc_cfg.get("whitelist_autoaprovacao_pdf", []))
@@ -228,6 +324,72 @@ class ActiveDiscoverer:
         self.respeitar_robots = bool(self.desc_cfg.get("respeitar_robots_txt", True))
         self.max_urls_por_dominio = int(self.desc_cfg.get("max_urls_por_dominio", 60))
         self.max_profundidade_sitemap = int(self.desc_cfg.get("max_profundidade_sitemap", 2))
+
+    def _http_get(
+        self,
+        url: str,
+        timeout: int | None = None,
+        **kwargs: Any,
+    ) -> requests.Response:
+        """Executa GET com verificação SSL estrita (certifi) e fallback restrito por host.
+
+        - Nunca altera `self.session.verify` globalmente nem afeta outros hosts/Apps Script;
+        - Tenta primeiro com o bundle CA atualizado (`certifi.where()` quando disponível);
+        - Em `SSLError`, só repete a leitura pontual com `verify=False` se o host exato
+          estiver na lista explícita `self.ssl_fallback_hosts`, registrando aviso no log.
+        """
+        req_timeout = self.timeout if timeout is None else timeout
+        try:
+            return self.session.get(url, timeout=req_timeout, verify=self.ca_bundle, **kwargs)
+        except requests.exceptions.SSLError as exc:
+            host = extrair_dominio(url)
+            if host not in self.ssl_fallback_hosts:
+                raise
+            logger.warning(
+                "Erro SSL na verificação estrita para host autorizado em fallback de leitura (%s): %s. "
+                "Repetindo somente esta leitura com verify=False (sem afetar demais hosts).",
+                host,
+                exc,
+            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", InsecureRequestWarning)
+                return self.session.get(url, timeout=req_timeout, verify=False, **kwargs)
+
+    def _coletar_sitemaps_dominio(self, dom: dict[str, Any]) -> list[str]:
+        """Combina sitemaps configurados e sitemaps compatíveis declarados no robots.txt."""
+        urls: list[str] = []
+        vistos: set[str] = set()
+
+        for sm in dom.get("sitemaps", []):
+            s = (sm or "").strip()
+            if s and s not in vistos:
+                vistos.add(s)
+                urls.append(s)
+
+        base_url = (dom.get("base_url") or "").strip()
+        if not base_url or not dom.get("usar_sitemaps_robots", True):
+            return urls
+
+        base_parsed = urlparse(base_url)
+        base_host = (base_parsed.hostname or "").lower()
+        segmentos = [seg for seg in (base_parsed.path or "").split("/") if seg]
+        prefixo_escopo = f"/{segmentos[0].lower()}/" if segmentos else ""
+
+        for sm_robots in self.robots.obter_sitemaps(base_url):
+            if sm_robots in vistos:
+                continue
+            sm_parsed = urlparse(sm_robots)
+            sm_host = (sm_parsed.hostname or "").lower()
+            if base_host and sm_host != base_host:
+                continue
+            if prefixo_escopo:
+                sm_path = (sm_parsed.path or "").lower()
+                if not (sm_path == prefixo_escopo.rstrip("/") or sm_path.startswith(prefixo_escopo)):
+                    continue
+            vistos.add(sm_robots)
+            urls.append(sm_robots)
+
+        return urls
 
     def _pode_acessar(self, url: str) -> bool:
         if dominio_bloqueado(url, self.bloqueados):
@@ -292,12 +454,22 @@ class ActiveDiscoverer:
 
         resultados: dict[str, DescobertaLink] = {}
         try:
-            resp = self.session.get(sitemap_url, timeout=self.timeout)
+            resp = self._http_get(sitemap_url, timeout=self.timeout)
+            if getattr(resp, "status_code", 200) == 404:
+                logger.info("Sitemap opcional não encontrado (404): %s", sitemap_url)
+                return []
             resp.raise_for_status()
             raw = resp.content
             if sitemap_url.lower().endswith(".gz") or raw[:2] == b"\x1f\x8b":
                 raw = gzip.decompress(raw)
             root = ET.fromstring(raw)
+        except requests.exceptions.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 404:
+                logger.info("Sitemap opcional não encontrado (404): %s", sitemap_url)
+            else:
+                logger.warning("Erro HTTP ao ler sitemap %s: %s", sitemap_url, exc)
+            return []
         except Exception as exc:
             logger.warning("Erro ao ler sitemap %s: %s", sitemap_url, exc)
             return []
@@ -351,7 +523,7 @@ class ActiveDiscoverer:
 
         resultados: dict[str, DescobertaLink] = {}
         try:
-            resp = self.session.get(feed_url, timeout=self.timeout)
+            resp = self._http_get(feed_url, timeout=self.timeout)
             resp.raise_for_status()
             parsed = feedparser.parse(resp.content)
         except Exception as exc:
@@ -401,7 +573,7 @@ class ActiveDiscoverer:
 
         resultados: dict[str, DescobertaLink] = {}
         try:
-            resp = self.session.get(api_url, timeout=self.timeout)
+            resp = self._http_get(api_url, timeout=self.timeout)
             resp.raise_for_status()
             payload = resp.json()
         except Exception as exc:
@@ -471,7 +643,7 @@ class ActiveDiscoverer:
 
         resultados: dict[str, DescobertaLink] = {}
         try:
-            resp = self.session.get(pagina_url, timeout=self.timeout)
+            resp = self._http_get(pagina_url, timeout=self.timeout)
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "html.parser")
         except Exception as exc:
@@ -620,7 +792,7 @@ class ActiveDiscoverer:
             estrategias = set(dom.get("estrategias", []))
 
             if "sitemap" in estrategias:
-                for sm in dom.get("sitemaps", []):
+                for sm in self._coletar_sitemaps_dominio(dom):
                     for item in self.descobrir_por_sitemap(sm, sistema_padrao=sistema):
                         descobertos.setdefault(item.url, item)
 
