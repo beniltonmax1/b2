@@ -205,11 +205,15 @@ def normalizar_texto_canonico(texto: str, eh_alternativa: bool = False) -> str:
     # Não separa '-' quando usado em palavra composta (ex.: guarda-chuva -> guarda chuva),
     # mas preserva '-' quando adjacente a número, parêntese, variável matemática isolada ou espaços.
     t = re.sub(r"(?<=[a-z]{2})-(?=[a-z]{2})", " ", t)
-    t = re.sub(r"(?<![<!>])\s*([+\-*/^=<>±√∛π%])\s*(?!=)", r" \1 ", t)
+    # Operadores binários e percentagem/pi com espaços consistentes
+    t = re.sub(r"(?<![<!>])\s*([+\-*/=<>±π%])\s*(?!=)", r" \1 ", t)
+    # Potência colada (2² == 2^2 == 2 ^ 2 -> 2^2) e raízes unárias coladas ao radicando (√9, ∛8)
+    t = re.sub(r"\s*\^\s*", "^", t)
+    t = re.sub(r"\s*([√∛])\s*", r" \1", t)
 
     # 7. Remove pontuação puramente textual preservando dígitos, letras e operadores
-    # Mantém ponto/vírgula somente quando entre dígitos (ex.: 3,5 ou 3.5)
-    t = re.sub(r"(?<!\d)[.,](?!\d)", " ", t)
+    # Mantém ponto/vírgula SOMENTE quando cercado por dígitos nos dois lados (ex.: 3,5 ou 200,00)
+    t = re.sub(r"(?<!\d)[.,]|[.,](?!\d)", " ", t)
     t = re.sub(r"[^a-z0-9\s+\-*/^=<>!±√∛π%.,()\[\]{}]", " ", t)
 
     # Remove '!' solto que não faz parte de '!='

@@ -135,7 +135,7 @@ def inferir_metadados_link(url: str, titulo: str, sistema_padrao: str = "") -> t
     else:
         disciplina = ""
 
-    match_ano = re.search(r"\b([5-9])\s*[º°o]?\s*ano\b", blob)
+    match_ano = re.search(r"(?<![0-9])([5-9])\s*[º°o]?(?:[\s\-_]*?)ano(?![a-z])", blob)
     if match_ano:
         ano = f"{match_ano.group(1)}º ano"
     else:
