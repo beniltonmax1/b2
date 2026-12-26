@@ -33,7 +33,7 @@ from src.dedupe import (
     sha256_bytes,
     verificar_duplicata_questao,
 )
-from src.discover import ActiveDiscoverer, carregar_json
+from src.discover import ActiveDiscoverer, carregar_json, eh_link_administrativo
 from src.parser import PDFQuestionParser
 from src.sheets_client import AppsScriptClient
 
@@ -355,6 +355,13 @@ class MonitorPipeline:
             for fonte in fontes_aprovadas:
                 url = str(fonte.get("url", "") or "").strip()
                 if not url:
+                    continue
+                titulo_fonte = str(fonte.get("titulo", "") or "").strip()
+                if eh_link_administrativo(url, titulo_fonte):
+                    logger.info(
+                        "[Filtro administrativo] Ignorando PDF administrativo/licitatório aprovado anteriormente: %s",
+                        url,
+                    )
                     continue
                 try:
                     pdf_bytes = self._baixar_pdf_http(url)

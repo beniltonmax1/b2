@@ -22,10 +22,12 @@ import io
 import json
 import logging
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -58,16 +60,105 @@ _INICIO_QUESTAO_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Marcador explícito inequívoco de item de prova ("Questão 01", "ITEM 12")
+_MARCADOR_EXPLICITO_QUESTAO_RE = re.compile(
+    r"^\s*(?:quest[aã]o|item)\s*n?[º°.]?\s*(\d{1,3})\b",
+    re.IGNORECASE,
+)
+
+# Títulos típicos de seções/cláusulas de edital ou contrato (ex.: "1. DO OBJETO", "3. DAS PENALIDADES")
+_SECAO_CONTRATO_RE = re.compile(
+    r"^\s*(?:\d{1,2}(?:\.\d{1,2})*\s*[\)\.\-–—]?\s*)?"
+    r"(?:cl[áa]usula\b|d[oa]s?\s+(?:objeto|habilita[çc][ãa]o|obriga[çc][õo]es|penalidades|"
+    r"san[çc][õo]es|pagamento|vig[êe]ncia|dota[çc][ãa]o|recursos|prazos|condi[çc][õo]es|"
+    r"fiscaliza[çc][ãa]o|execu[çc][ãa]o|entrega|recebimento|qualifica[çc][ãa]o|"
+    r"documenta[çc][ãa]o|regularidade|rescis[ãa]o|disposi[çc][õo]es\s+gerais|foro))\b",
+    re.IGNORECASE,
+)
+
+# Cabeçalhos e rodapés institucionais repetidos que não fazem parte do enunciado da questão
+_CABECALHO_INSTITUCIONAL_RE = re.compile(
+    r"^\s*(?:"
+    r"governo\s+do\s+estado(?:\s+d[eao]\s+[a-záàâãéêíóôõúç\s]+)?|"
+    r"estado\s+d[eao]\s+[a-záàâãéêíóôõúç\s]+|"
+    r"secretaria\s+(?:de\s+estado\s+)?d[ae]\s+educa[çc][ãa]o(?:\s+e\s+[a-záàâãéêíóôõúç\s]+)?|"
+    r"procuradoria\s+geral(?:\s+do\s+estado)?|"
+    r"comiss[ãa]o\s+permanente\s+de\s+licita[çc][ãa]o|"
+    r"di[áa]rio\s+oficial(?:\s+d[oa]\s+[a-záàâãéêíóôõúç\s]+)?|"
+    r"p[áa]gina\s+\d+\s*(?:de|/)\s*\d+|"
+    r"sei\s*n?[º°.]?\s*\d[\d./\-]+|"
+    r"cnpj\s*[:\-]?\s*\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"
+    r")\s*$",
+    re.IGNORECASE,
+)
+
+# Termos fortemente exclusivos de documentos administrativos/licitatórios (1 ocorrência já caracteriza)
+_TERMOS_ADMIN_FORTES_PDF: tuple[str, ...] = (
+    "lei no 14.133",
+    "lei n.o 14.133",
+    "lei n 14.133",
+    "lei 14.133",
+    "14.133/2021",
+    "14.133/21",
+    "lei 8.666",
+    "termo de referencia",
+    "minuta de contrato",
+    "dispensa de licitacao",
+    "inexigibilidade de licitacao",
+    "ata de registro de precos",
+    "ata de registro",
+    "certidao negativa",
+    "cndt",
+    "processo licitatorio",
+    "pregao eletronico",
+    "pregao presencial",
+    "aviso de licitacao",
+    "extrato de contrato",
+    "contrato administrativo",
+    "sancoes administrativas",
+    "rescisao contratual",
+)
+
+# Termos administrativos/contratuais gerais (2+ distintos caracterizam edital/contrato)
+_TERMOS_ADMIN_GERAIS_PDF: tuple[str, ...] = (
+    "edital",
+    "pregao",
+    "contratada",
+    "contratante",
+    "crf",
+    "cnd",
+    "penalidades",
+    "chamamento",
+    "diario oficial",
+    "licitacao",
+    "homologacao",
+    "adjudicacao",
+    "fiscal do contrato",
+    "gestor do contrato",
+    "dotacao orcamentaria",
+    "objeto da contratacao",
+    "habilitacao juridica",
+    "regularidade fiscal",
+    "clausula primeira",
+    "malotes de lona",
+)
+
 # Padrão de alternativa (A), (A), A., a), A -
 _ALTERNATIVA_RE = re.compile(
     r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
     re.IGNORECASE,
+)
+_ALTERNATIVA_MAIUSCULA_RE = re.compile(
+    r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
 )
 
 # Alternativas na mesma linha: "A) 10   B) 20   C) 30   D) 40"
 _ALTERNATIVAS_INLINE_RE = re.compile(
     r"(?:^|\s)\(?([A-E])\)?\s*[\)\.\-–—]\s*",
     re.IGNORECASE,
+)
+_ALTERNATIVAS_INLINE_MAIUSCULA_RE = re.compile(
+    r"(?:^|\s)\(?([A-E])\)?\s*[\)\.\-–—]\s*",
 )
 
 # Descritor explícito (ex.: D15, D03, Descritor 28, MT-9-D18, LP-5-D01)
@@ -391,6 +482,116 @@ def extrair_imagens_html_originais(
 
 
 # ---------------------------------------------------------------------------
+# Filtros negativos de documentos administrativos/jurídicos e limpeza de cabeçalhos
+# ---------------------------------------------------------------------------
+
+def _normalizar_sem_acento(texto: str) -> str:
+    decod = unquote(texto or "")
+    decomp = unicodedata.normalize("NFKD", decod)
+    sem_acento = "".join(ch for ch in decomp if not unicodedata.combining(ch))
+    # Normaliza ordinal masculino/feminino (nº / n°) para "no" / "n"
+    sem_acento = sem_acento.replace("º", "o").replace("°", "o")
+    return re.sub(r"\s+", " ", sem_acento.lower()).strip()
+
+
+def _contem_termo_palavra(texto_norm: str, termo: str) -> bool:
+    t_norm = _normalizar_sem_acento(termo)
+    partes = [re.escape(p) for p in re.split(r"[\s\-_]+", t_norm) if p]
+    if not partes:
+        return False
+    padrao = r"(?<![a-z0-9])" + r"[\s\-_/]+".join(partes) + r"(?![a-z0-9])"
+    return bool(re.search(padrao, texto_norm))
+
+
+def detectar_documento_administrativo(
+    texto_completo: str,
+    fonte_nome: str = "",
+    termos_extras: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, list[str]]:
+    """Identifica PDFs administrativos/licitatórios (editais, contratos, pregões, Lei 14.133).
+
+    Retorna `(eh_administrativo, termos_detectados)` para bloquear a extração ANTES de
+    segmentar questões ou gerar recortes PNG.
+    """
+    fonte_norm = _normalizar_sem_acento(fonte_nome)
+    if fonte_norm:
+        termos_fonte = (
+            "edital",
+            "pregao",
+            "termo de referencia",
+            "minuta de contrato",
+            "dispensa de licitacao",
+            "inexigibilidade",
+            "ata de registro",
+            "chamamento",
+            "diario oficial",
+            "licitacao",
+            "lei 14.133",
+            "extrato de contrato",
+            "processo licitatorio",
+        )
+        achados_fonte = [t for t in termos_fonte if _contem_termo_palavra(fonte_norm, t)]
+        if achados_fonte:
+            return True, [f"fonte:{t}" for t in achados_fonte]
+
+    texto_norm = _normalizar_sem_acento(texto_completo)
+    if not texto_norm:
+        return False, []
+
+    fortes_encontrados = [
+        t for t in _TERMOS_ADMIN_FORTES_PDF if _contem_termo_palavra(texto_norm, t)
+    ]
+    if fortes_encontrados:
+        return True, fortes_encontrados
+
+    gerais_pool = list(_TERMOS_ADMIN_GERAIS_PDF)
+    for extra in termos_extras or ():
+        e_norm = _normalizar_sem_acento(extra)
+        if e_norm and e_norm not in gerais_pool:
+            gerais_pool.append(e_norm)
+
+    gerais_encontrados: list[str] = []
+    for termo in gerais_pool:
+        if _contem_termo_palavra(texto_norm, termo):
+            gerais_encontrados.append(termo)
+            if len(gerais_encontrados) >= 2:
+                return True, gerais_encontrados
+
+    return False, []
+
+
+def _eh_linha_cabecalho_institucional(linha: str, cabecalhos_repetidos: set[str] | None = None) -> bool:
+    limpa = (linha or "").strip()
+    if not limpa:
+        return True
+    if _CABECALHO_INSTITUCIONAL_RE.match(limpa):
+        return True
+    if cabecalhos_repetidos and _normalizar_sem_acento(limpa) in cabecalhos_repetidos:
+        return True
+    return False
+
+
+def _detectar_cabecalhos_repetidos_pdf(textos_paginas: list[str]) -> set[str]:
+    """Identifica linhas repetidas no topo/rodapé em 3+ páginas (ex.: cabeçalho de governo)."""
+    if len(textos_paginas) < 3:
+        return set()
+    contagem: Counter[str] = Counter()
+    for txt in textos_paginas:
+        linhas = [ln.strip() for ln in (txt or "").splitlines() if ln.strip()]
+        bordas = linhas[:3] + linhas[-2:]
+        vistas_pag: set[str] = set()
+        for ln in bordas:
+            if _MARCADOR_EXPLICITO_QUESTAO_RE.match(ln):
+                continue
+            norm = _normalizar_sem_acento(ln)
+            if 4 <= len(norm) <= 120 and norm not in vistas_pag:
+                vistas_pag.add(norm)
+                contagem[norm] += 1
+    limiar = max(3, int(len(textos_paginas) * 0.5))
+    return {ln for ln, qtd in contagem.items() if qtd >= limiar}
+
+
+# ---------------------------------------------------------------------------
 # Extração de gabarito, descritor, contexto e blocos de múltipla escolha
 # ---------------------------------------------------------------------------
 
@@ -476,13 +677,35 @@ def parsear_bloco_multipla_escolha(
     bloco_texto: str,
     min_alternativas: int = 4,
     max_alternativas: int = 5,
+    exigir_marcador_questao: bool = False,
+    cabecalhos_repetidos: set[str] | None = None,
 ) -> tuple[str, dict[str, str], str] | None:
     """Separa um bloco de questão em (enunciado, alternativas, gabarito_inline).
 
-    Retorna None se o bloco não for questão de múltipla escolha válida (ex.: discursiva).
+    Retorna None se o bloco não for questão de múltipla escolha válida (ex.: discursiva,
+    alíneas contratuais a)/b)/c)/d), seção de edital ou cabeçalho institucional sem item real).
     """
-    linhas = [ln.strip() for ln in bloco_texto.splitlines() if ln.strip()]
+    linhas_brutas = [ln.strip() for ln in bloco_texto.splitlines() if ln.strip()]
+    linhas = [
+        ln for ln in linhas_brutas if not _eh_linha_cabecalho_institucional(ln, cabecalhos_repetidos)
+    ]
     if not linhas:
+        return None
+
+    primeira_linha = linhas[0]
+    tem_marcador_explicito = bool(_MARCADOR_EXPLICITO_QUESTAO_RE.match(primeira_linha))
+    tem_marcador_numerico = bool(_INICIO_QUESTAO_RE.match(primeira_linha))
+
+    if exigir_marcador_questao and not (tem_marcador_explicito or tem_marcador_numerico):
+        return None
+    if not tem_marcador_explicito and _SECAO_CONTRATO_RE.match(primeira_linha):
+        return None
+
+    # Bloqueia blocos cujo texto contenha termos jurídicos/administrativos típicos de contrato/edital
+    bloco_norm = _normalizar_sem_acento("\n".join(linhas))
+    if any(_contem_termo_palavra(bloco_norm, t) for t in _TERMOS_ADMIN_FORTES_PDF):
+        return None
+    if sum(1 for t in _TERMOS_ADMIN_GERAIS_PDF if _contem_termo_palavra(bloco_norm, t)) >= 2:
         return None
 
     gabarito_inline = ""
@@ -497,12 +720,19 @@ def parsear_bloco_multipla_escolha(
         else:
             linhas_limpas.append(ln)
 
+    # Sem marcador explícito ("QUESTÃO"/"ITEM"), exige letras MAIÚSCULAS nas alternativas
+    # para não confundir alíneas jurídicas minúsculas "a) ... b) ... c) ... d) ..." com itens de prova.
+    alt_re = _ALTERNATIVA_RE if tem_marcador_explicito else _ALTERNATIVA_MAIUSCULA_RE
+    alt_inline_re = (
+        _ALTERNATIVAS_INLINE_RE if tem_marcador_explicito else _ALTERNATIVAS_INLINE_MAIUSCULA_RE
+    )
+
     enunciado_linhas: list[str] = []
     alternativas: dict[str, str] = {}
     letra_atual: str | None = None
 
     for ln in linhas_limpas:
-        inline_matches = list(_ALTERNATIVAS_INLINE_RE.finditer(ln))
+        inline_matches = list(alt_inline_re.finditer(ln))
         letras_inline = [m.group(1).upper() for m in inline_matches]
         if len(inline_matches) >= 2 and letras_inline[0] in {"A", "B", "C", "D"}:
             prefixo = ln[: inline_matches[0].start()].strip()
@@ -516,7 +746,7 @@ def parsear_bloco_multipla_escolha(
                 letra_atual = letra
             continue
 
-        m_alt = _ALTERNATIVA_RE.match(ln)
+        m_alt = alt_re.match(ln)
         if m_alt:
             letra = m_alt.group(1).upper()
             conteudo = m_alt.group(2).strip()
@@ -536,15 +766,29 @@ def parsear_bloco_multipla_escolha(
     if len(alternativas) > max_alternativas:
         return None
 
+    # Rejeita listas/alíneas jurídicas encerradas com ponto e vírgula sem marcador explícito de questão
+    alts_ponto_virgula = sum(
+        1 for v in alternativas.values() if v.rstrip().endswith((";", "; e", "; ou"))
+    )
+    if not tem_marcador_explicito and alts_ponto_virgula >= 3:
+        return None
+
+    # Evita alternativas degeneradas/repetidas
+    valores_unicos = {_normalizar_sem_acento(v) for v in alternativas.values() if v.strip()}
+    if len(valores_unicos) < min_alternativas:
+        return None
+
     enunciado = "\n".join(enunciado_linhas).strip()
     enunciado = re.sub(
-        r"^\s*(?:quest[aã]o|item)\s*n?[º°.]?\s*\d{1,3}\s*[-–—:.)]*\s*",
+        r"^\s*(?:(?:quest[aã]o|item)\s*n?[º°.]?\s*\d{1,3}|\d{1,2})\s*[-–—:.)]*\s*",
         "",
         enunciado,
         flags=re.IGNORECASE,
     ).strip()
 
-    if len(enunciado) < 8:
+    if len(enunciado) < 10 or not re.search(r"[a-záàâãéêíóôõúç]", enunciado, flags=re.IGNORECASE):
+        return None
+    if _eh_linha_cabecalho_institucional(enunciado, cabecalhos_repetidos):
         return None
 
     return enunciado, alternativas, gabarito_inline
@@ -577,6 +821,9 @@ class PDFQuestionParser:
         self.status_inicial = str(
             self.parser_cfg.get("status_revisao_inicial", "Pendente Revisão")
         )
+        self.termos_administrativos = list(
+            self.settings.get("descoberta", {}).get("termos_negativos_administrativos", [])
+        )
 
         self.matriz: list[dict[str, Any]] = []
         if Path(matriz_path).exists():
@@ -606,6 +853,23 @@ class PDFQuestionParser:
         try:
             textos_paginas = [page.get_text("text") or "" for page in doc]
             texto_completo = "\n".join(textos_paginas)
+
+            # Filtro negativo pré-extração: rejeita editais/contratos/documentos administrativos
+            # antes de segmentar questões ou gerar/subir qualquer recorte PNG.
+            eh_admin, termos_admin = detectar_documento_administrativo(
+                texto_completo,
+                fonte_nome=fonte_principal,
+                termos_extras=self.termos_administrativos,
+            )
+            if eh_admin:
+                logger.warning(
+                    "PDF rejeitado pelo filtro administrativo antes da extração (%s): termos=%s",
+                    fonte_principal or sha_pdf[:12],
+                    ", ".join(termos_admin[:6]),
+                )
+                return []
+
+            cabecalhos_repetidos = _detectar_cabecalhos_repetidos_pdf(textos_paginas)
             mapa_gabarito = extrair_mapa_gabarito(texto_completo)
             sistema, disciplina, ano_etapa = inferir_contexto_documento(
                 texto_completo,
@@ -617,12 +881,16 @@ class PDFQuestionParser:
 
             questoes: list[QuestaoExtraida] = []
             for page_idx, page in enumerate(doc):
-                segmentos = self._segmentar_questoes_pagina(page)
+                segmentos = self._segmentar_questoes_pagina(
+                    page, cabecalhos_repetidos=cabecalhos_repetidos
+                )
                 for seg in segmentos:
                     parsed = parsear_bloco_multipla_escolha(
                         seg["texto"],
                         min_alternativas=self.min_alternativas,
                         max_alternativas=self.max_alternativas,
+                        exigir_marcador_questao=True,
+                        cabecalhos_repetidos=cabecalhos_repetidos,
                     )
                     if parsed is None:
                         continue
@@ -636,6 +904,14 @@ class PDFQuestionParser:
                         ano_etapa=ano_etapa,
                         matriz=self.matriz,
                     )
+
+                    # Sem marcador explícito ("QUESTÃO"/"ITEM"), exige ao menos algum sinal de prova
+                    # (disciplina, ano/etapa, descritor ou gabarito) para evitar falsos positivos.
+                    if (
+                        not seg.get("marcador_explicito", False)
+                        and not any((disciplina, ano_etapa, descritor, gabarito))
+                    ):
+                        continue
 
                     visual_rect, motivo_recorte, precisa_fallback_completo = (
                         self._detectar_bbox_visual_fiel(page, seg["rect"], seg["texto"])
@@ -670,8 +946,12 @@ class PDFQuestionParser:
                             out_path.write_bytes(png_bytes)
                             caminho_png = str(out_path)
 
-                        # 2. Fallback fiel do bloco inteiro da questão em alta resolução
-                        if self.fallback_full_question_png and precisa_fallback_completo:
+                        # 2. Fallback fiel do bloco inteiro apenas quando distinto do recorte principal
+                        if (
+                            self.fallback_full_question_png
+                            and precisa_fallback_completo
+                            and visual_rect is not None
+                        ):
                             png_full, _, _ = self._renderizar_regiao_png_fiel(page, seg["rect"])
                             if recortes_dir is not None:
                                 nome_full = f"{sha_pdf[:12]}_p{page_idx + 1}_q{num_q}_completa.png"
@@ -735,8 +1015,16 @@ class PDFQuestionParser:
             ano_padrao=ano_padrao,
         )
 
-    def _segmentar_questoes_pagina(self, page: "fitz.Page") -> list[dict[str, Any]]:
-        """Agrupa blocos de texto da página por início de questão preservando bounding boxes."""
+    def _segmentar_questoes_pagina(
+        self,
+        page: "fitz.Page",
+        cabecalhos_repetidos: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Agrupa blocos de texto da página por início real de questão preservando bounding boxes.
+
+        Descarta cabeçalhos institucionais repetidos e não usa fallback cego de página inteira
+        quando não há marcador de questão, evitando transformar páginas de editais em itens.
+        """
         blocos = page.get_text("blocks")
         blocos_texto = [b for b in blocos if len(b) >= 7 and b[6] == 0 and str(b[4]).strip()]
         blocos_texto.sort(key=lambda b: (round(b[1], 1), round(b[0], 1)))
@@ -746,7 +1034,11 @@ class PDFQuestionParser:
 
         for b in blocos_texto:
             x0, y0, x1, y1, texto = b[0], b[1], b[2], b[3], str(b[4]).strip()
-            linhas = [ln for ln in texto.splitlines() if ln.strip()]
+            linhas = [
+                ln
+                for ln in texto.splitlines()
+                if ln.strip() and not _eh_linha_cabecalho_institucional(ln, cabecalhos_repetidos)
+            ]
             if not linhas:
                 continue
 
@@ -754,7 +1046,7 @@ class PDFQuestionParser:
             total_sub = len(sub_partes)
             altura = max(y1 - y0, 1.0)
 
-            for idx, (num_encontrado, sub_texto) in enumerate(sub_partes):
+            for idx, (num_encontrado, sub_texto, eh_explicito) in enumerate(sub_partes):
                 sub_y0 = y0 + (altura * idx / total_sub)
                 sub_y1 = y0 + (altura * (idx + 1) / total_sub)
                 rect_sub = fitz.Rect(x0, sub_y0, x1, sub_y1)
@@ -766,6 +1058,7 @@ class PDFQuestionParser:
                         "numero": num_encontrado,
                         "texto": sub_texto,
                         "rect": rect_sub,
+                        "marcador_explicito": eh_explicito,
                     }
                 elif atual is not None:
                     atual["texto"] = f"{atual['texto']}\n{sub_texto}"
@@ -773,17 +1066,6 @@ class PDFQuestionParser:
 
         if atual is not None:
             segmentos.append(atual)
-
-        if not segmentos and blocos_texto:
-            texto_pag = "\n".join(str(b[4]).strip() for b in blocos_texto)
-            if parsear_bloco_multipla_escolha(texto_pag, self.min_alternativas, self.max_alternativas):
-                rect_pag = fitz.Rect(
-                    min(b[0] for b in blocos_texto),
-                    min(b[1] for b in blocos_texto),
-                    max(b[2] for b in blocos_texto),
-                    max(b[3] for b in blocos_texto),
-                )
-                segmentos.append({"numero": 1, "texto": texto_pag, "rect": rect_pag})
 
         # Expande horizontal/verticalmente até o início da próxima questão para cobrir figuras entre textos
         for idx, seg in enumerate(segmentos):
@@ -803,25 +1085,28 @@ class PDFQuestionParser:
         return segmentos
 
     @staticmethod
-    def _dividir_bloco_por_questoes(linhas: list[str]) -> list[tuple[int | None, str]]:
-        partes: list[tuple[int | None, str]] = []
+    def _dividir_bloco_por_questoes(linhas: list[str]) -> list[tuple[int | None, str, bool]]:
+        partes: list[tuple[int | None, str, bool]] = []
         buf: list[str] = []
         num_corrente: int | None = None
+        explicito_corrente = False
 
         for ln in linhas:
             m = _INICIO_QUESTAO_RE.match(ln)
-            if m:
+            eh_explicito = bool(_MARCADOR_EXPLICITO_QUESTAO_RE.match(ln))
+            if m and (eh_explicito or not _SECAO_CONTRATO_RE.match(ln)):
                 if buf:
-                    partes.append((num_corrente, "\n".join(buf)))
+                    partes.append((num_corrente, "\n".join(buf), explicito_corrente))
                     buf = []
                 num_str = m.group(1) or m.group(2)
                 num_corrente = int(num_str)
+                explicito_corrente = eh_explicito
                 buf.append(ln)
             else:
                 buf.append(ln)
 
         if buf:
-            partes.append((num_corrente, "\n".join(buf)))
+            partes.append((num_corrente, "\n".join(buf), explicito_corrente))
         return partes
 
     def _coletar_caixas_visuais(self, page: "fitz.Page", q_rect: "fitz.Rect") -> tuple[list["fitz.Rect"], list[str]]:

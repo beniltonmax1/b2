@@ -31,6 +31,7 @@ from src.generators.pptx_gen import gerar_pptx
 from src.parser import (
     ImageExtractionConfig,
     PDFQuestionParser,
+    detectar_documento_administrativo,
     extrair_descritor_texto,
     extrair_imagens_html_originais,
     extrair_mapa_gabarito,
@@ -264,3 +265,75 @@ def test_html_baixa_imagem_original_sem_thumbnail_preservando_formato(tmp_path: 
     assert imgs[0]["formato"] == "svg"
     assert imgs[0]["bytes"] == svg_bytes
     assert Path(imgs[0]["caminho_local"]).read_bytes() == svg_bytes
+
+
+def test_parser_rejeita_edital_contrato_lei_14133_e_nao_gera_png(tmp_path: Path) -> None:
+    """Regressão: PDF de edital/contrato (Lei 14.133/2021) com alíneas a)-e) não pode gerar questões nem PNG."""
+    doc = fitz.open()
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_text((50, 40), "GOVERNO DO ESTADO DE PERNAMBUCO", fontsize=12)
+    p1.insert_text((50, 58), "SECRETARIA DE EDUCAÇÃO E ESPORTES", fontsize=11)
+    p1.insert_text((50, 90), "TERMO DE REFERÊNCIA - MINUTA DE CONTRATO (LEI Nº 14.133/2021)", fontsize=11)
+    p1.insert_text((50, 120), "1. DAS OBRIGAÇÕES DA CONTRATADA E DA CONTRATANTE", fontsize=11)
+    p1.insert_text((50, 145), "a) apresentar Certidão Negativa de Débitos (CND) junto à Receita Federal;", fontsize=10)
+    p1.insert_text((50, 165), "b) apresentar Certificado de Regularidade do FGTS (CRF) atualizado;", fontsize=10)
+    p1.insert_text((50, 185), "c) apresentar Certidão Negativa de Débitos Trabalhistas (CNDT);", fontsize=10)
+    p1.insert_text((50, 205), "d) fornecer malotes de lona lacrados para transporte logístico;", fontsize=10)
+    p1.insert_text((50, 225), "e) sujeitar-se às penalidades previstas na Lei 14.133/2021.", fontsize=10)
+
+    # Desenho vetorial (moldura/tabela do contrato) que antes disparava recorte PNG de página inteira
+    shape = p1.new_shape()
+    shape.draw_rect(fitz.Rect(45, 80, 550, 250))
+    shape.finish(color=(0.2, 0.2, 0.2), width=1.5)
+    shape.commit()
+
+    pdf_edital_bytes = doc.tobytes()
+    doc.close()
+
+    eh_admin, termos = detectar_documento_administrativo(
+        "TERMO DE REFERÊNCIA Lei nº 14.133/2021 CNDT contratada penalidades"
+    )
+    assert eh_admin is True
+    assert termos
+
+    parser = PDFQuestionParser()
+    questoes = parser.extrair_de_bytes(
+        pdf_bytes=pdf_edital_bytes,
+        fonte_principal="https://portal.educacao.pe.gov.br/wp-content/uploads/documento-saepe.pdf",
+        diretorio_recortes=tmp_path,
+    )
+    assert questoes == []
+    assert list(tmp_path.glob("*.png")) == []
+
+
+def test_parsear_bloco_rejeita_alineas_juridicas_e_remove_cabecalho_governo() -> None:
+    """Alíneas minúsculas a)-d) sem marcador de questão são rejeitadas; cabeçalho de governo é limpo."""
+    bloco_alineas = """
+    GOVERNO DO ESTADO DE PERNAMBUCO
+    SECRETARIA DE EDUCAÇÃO E ESPORTES
+    1. DO OBJETO
+    a) entrega de documentos fiscais no prazo;
+    b) comprovação de regularidade cadastral;
+    c) guarda dos comprovantes de protocolo;
+    d) comunicação formal de qualquer alteração;
+    """
+    assert parsear_bloco_multipla_escolha(bloco_alineas, exigir_marcador_questao=True) is None
+    assert parsear_bloco_multipla_escolha(bloco_alineas, exigir_marcador_questao=False) is None
+
+    # Questão real precedida de cabeçalho repetido de governo deve ser aceita com enunciado limpo
+    bloco_questao_com_cabecalho = """
+    GOVERNO DO ESTADO DE PERNAMBUCO
+    SECRETARIA DE EDUCAÇÃO E ESPORTES
+    Questão 04 (D15) Um reservatório tinha 50 litros de água e foram retirados 12 litros. Quantos litros restaram?
+    A) 32 litros
+    B) 38 litros
+    C) 42 litros
+    D) 62 litros
+    """
+    res = parsear_bloco_multipla_escolha(bloco_questao_com_cabecalho, exigir_marcador_questao=True)
+    assert res is not None
+    enun, alts, _ = res
+    assert "GOVERNO DO ESTADO" not in enun
+    assert "SECRETARIA DE EDUCAÇÃO" not in enun
+    assert "50 litros" in enun
+    assert len(alts) == 4

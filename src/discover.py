@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import time
+import unicodedata
 import urllib.robotparser
 import warnings
 import xml.etree.ElementTree as ET
@@ -30,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import feedparser
 import requests
@@ -55,6 +56,134 @@ DEFAULT_SEED_DOMAINS_PATH = ROOT_DIR / "config" / "seed_domains.json"
 # Lista restrita de hosts legados que permitem fallback pontual de leitura em caso de SSLError.
 # Nunca afeta outros domínios, nunca altera session.verify globalmente e nunca afeta o Apps Script.
 DEFAULT_SSL_FALLBACK_HOSTS: tuple[str, ...] = ("www.seduc.ce.gov.br",)
+
+# Termos negativos padrão para bloquear documentos administrativos/licitatórios, outros exames
+# e links de navegação/menu que não representam cadernos, provas ou simulados SAEB/SAEPE.
+DEFAULT_TERMOS_ADMINISTRATIVOS: tuple[str, ...] = (
+    "edital",
+    "pregão",
+    "pregao",
+    "termo de referência",
+    "termo de referencia",
+    "minuta de contrato",
+    "contrato administrativo",
+    "contratada",
+    "contratante",
+    "lei nº 14.133",
+    "lei n° 14.133",
+    "lei 14.133",
+    "14.133/2021",
+    "lei 8.666",
+    "certidão negativa",
+    "certidao negativa",
+    "cndt",
+    "penalidades",
+    "dispensa de licitação",
+    "dispensa de licitacao",
+    "inexigibilidade",
+    "licitação",
+    "licitacao",
+    "chamamento",
+    "diário oficial",
+    "diario oficial",
+    "ata de registro",
+    "extrato de contrato",
+    "processo licitatório",
+    "processo licitatorio",
+    "aviso de licitação",
+    "aviso de licitacao",
+    "homologação",
+    "homologacao",
+    "adjudicação",
+    "adjudicacao",
+    "credenciamento",
+    "processo seletivo",
+)
+
+DEFAULT_TERMOS_OUTROS_EXAMES: tuple[str, ...] = (
+    "enem",
+    "enamed",
+    "pnd",
+    "encceja",
+    "enade",
+    "revalida",
+    "celpe-bras",
+    "celpebras",
+    "vestibular",
+    "sisu",
+    "prouni",
+    "fies",
+    "censo escolar",
+    "censo da educação superior",
+    "censo da educacao superior",
+    "concurso público",
+    "concurso publico",
+)
+
+DEFAULT_TERMOS_NAVEGACAO: tuple[str, ...] = (
+    "ir para o conteúdo",
+    "ir para o conteudo",
+    "ir para o menu",
+    "ir para a busca",
+    "ir para o rodapé",
+    "ir para o rodape",
+    "pular para o conteúdo",
+    "pular para o conteudo",
+    "alto contraste",
+    "mapa do site",
+    "acessibilidade",
+    "fale conosco",
+    "ouvidoria",
+    "política de privacidade",
+    "politica de privacidade",
+    "termos de uso",
+    "gov.br",
+)
+
+DEFAULT_CAMINHOS_NAVEGACAO: tuple[str, ...] = (
+    "/historico",
+    "/questionarios",
+    "/matrizes-e-escalas",
+    "/resultados",
+    "/legislacao",
+    "/perguntas-frequentes",
+    "/acesso-a-informacao",
+    "/noticias/",
+    "/centrais-de-conteudo/noticias",
+    "/guias-manuais-e-cartilhas",
+    "/saeb-aprovacao",
+    "/outros-documentos",
+    "/wp-login",
+    "/wp-admin",
+    "/categoria/",
+    "/category/",
+    "/tag/",
+    "/author/",
+    "/contato",
+    "/ouvidoria",
+    "/transparencia",
+)
+
+# Evidência mínima de conteúdo avaliativo/material didático exigida para páginas HTML (não-PDF)
+_TERMOS_CONTEUDO_AVALIATIVO: tuple[str, ...] = (
+    "simulado",
+    "simulados",
+    "caderno",
+    "cadernos",
+    "prova",
+    "provas",
+    "gabarito",
+    "gabaritos",
+    "questao",
+    "questoes",
+    "descritor",
+    "descritores",
+    "avaliacao diagnostica",
+    "atividade",
+    "atividades",
+    "banco de itens",
+    "itens comentados",
+)
 
 
 @dataclass
@@ -119,6 +248,109 @@ def eh_url_pdf_direto(url: str, content_type: str = "") -> bool:
     return False
 
 
+def _normalizar_para_filtro(texto: str) -> str:
+    """Remove acentos, decodifica URL e normaliza separadores para comparação robusta."""
+    decodificado = unquote(texto or "")
+    decomp = unicodedata.normalize("NFKD", decodificado)
+    sem_acento = "".join(ch for ch in decomp if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", sem_acento.lower()).strip()
+
+
+def encontrar_termo_negativo(texto: str, termos: list[str] | tuple[str, ...]) -> str | None:
+    """Retorna o primeiro termo negativo encontrado com fronteira de palavra/separador."""
+    alvo = _normalizar_para_filtro(texto)
+    if not alvo:
+        return None
+    for termo in termos:
+        t_norm = _normalizar_para_filtro(termo)
+        if not t_norm:
+            continue
+        # Aceita espaços, hífens ou underscores entre palavras do termo (ex.: termo-de-referencia)
+        partes = [re.escape(p) for p in re.split(r"[\s\-_]+", t_norm) if p]
+        if not partes:
+            continue
+        padrao = r"(?<![a-z0-9])" + r"[\s\-_/]+".join(partes) + r"(?![a-z0-9])"
+        if re.search(padrao, alvo):
+            return termo
+    return None
+
+
+def eh_link_administrativo(
+    url: str,
+    titulo: str = "",
+    termos_admin: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Indica se URL/título corresponde a edital, pregão, contrato ou documento administrativo."""
+    lista = DEFAULT_TERMOS_ADMINISTRATIVOS if termos_admin is None else termos_admin
+    return encontrar_termo_negativo(f"{url} {titulo}", lista) is not None
+
+
+def eh_outro_exame_irrelevante(
+    url: str,
+    titulo: str = "",
+    termos_exames: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Indica se URL/título refere-se a outros exames/programas (ENEM, ENAMED, PND etc.)."""
+    lista = DEFAULT_TERMOS_OUTROS_EXAMES if termos_exames is None else termos_exames
+    return encontrar_termo_negativo(f"{url} {titulo}", lista) is not None
+
+
+def eh_link_navegacao_ou_generico(
+    url: str,
+    titulo: str = "",
+    eh_pdf_direto: bool = False,
+    termos_nav: list[str] | tuple[str, ...] | None = None,
+    caminhos_nav: list[str] | tuple[str, ...] | None = None,
+    pagina_origem: str = "",
+) -> bool:
+    """Detecta âncoras de menu/navegação, auto-links e páginas institucionais sem caderno/simulado."""
+    url_limpa = (url or "").strip().split("#")[0].rstrip("/")
+    origem_limpa = (pagina_origem or "").strip().split("#")[0].rstrip("/")
+    if origem_limpa and url_limpa == origem_limpa:
+        return True
+
+    # Rótulos típicos de menu/acessibilidade (ex.: "Ir para o Conteúdo 1", "GOV.BR")
+    titulo_norm = _normalizar_para_filtro(titulo)
+    titulo_sem_atalho = re.sub(r"\s+\d+$", "", titulo_norm).strip()
+    lista_nav = DEFAULT_TERMOS_NAVEGACAO if termos_nav is None else termos_nav
+    if titulo_sem_atalho:
+        for nav in lista_nav:
+            nav_norm = _normalizar_para_filtro(nav)
+            if titulo_sem_atalho == nav_norm or titulo_sem_atalho.startswith(f"{nav_norm} "):
+                return True
+
+    if eh_pdf_direto:
+        return False
+
+    host = extrair_dominio(url)
+    eh_drive_docs = host in ("drive.google.com", "docs.google.com")
+    if eh_drive_docs:
+        return False
+
+    parsed = urlparse(url)
+    path_norm = _normalizar_para_filtro(parsed.path or "")
+    if not path_norm or path_norm == "/":
+        return True
+
+    lista_caminhos = DEFAULT_CAMINHOS_NAVEGACAO if caminhos_nav is None else caminhos_nav
+    for caminho in lista_caminhos:
+        c_norm = _normalizar_para_filtro(caminho)
+        if not c_norm:
+            continue
+        if path_norm == c_norm or path_norm.endswith(c_norm) or c_norm in path_norm:
+            return True
+
+    # Para páginas HTML não-PDF, exigir sinal real de caderno/prova/simulado/gabarito/atividade
+    blob_norm = _normalizar_para_filtro(f"{parsed.path} {titulo}")
+    tem_sinal_avaliativo = any(
+        encontrar_termo_negativo(blob_norm, [t]) is not None for t in _TERMOS_CONTEUDO_AVALIATIVO
+    )
+    if not tem_sinal_avaliativo:
+        return True
+
+    return False
+
+
 def texto_relevante_saeb_saepe(texto: str, palavras_chave: list[str]) -> bool:
     alvo = (texto or "").lower()
     if not alvo:
@@ -167,15 +399,19 @@ def classificar_status_descoberta(
     eh_pdf_direto: bool,
     whitelist: list[str],
     bloqueados: list[str],
+    titulo: str = "",
+    termos_administrativos: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[str, str]:
     """Determina status de aprovação para a aba Fontes_Descobertas.
 
-    - Domínios bloqueados -> não devem ser registrados (retorna "Bloqueada");
+    - Domínios bloqueados ou documentos administrativos/licitatórios -> "Bloqueada";
     - PDF público direto em domínio oficial da whitelist -> "Aprovada";
     - Demais URLs públicas -> "Aguardando Aprovação".
     """
     if dominio_bloqueado(url, bloqueados):
         return "Bloqueada", "Domínio em lista de bloqueio (paywall/login/anti-bot)."
+    if eh_link_administrativo(url, titulo, termos_administrativos):
+        return "Bloqueada", "Documento administrativo/licitatório rejeitado pelo filtro negativo."
     if eh_pdf_direto and dominio_em_whitelist(url, whitelist):
         return "Aprovada", "Aprovação automática: PDF público direto em domínio oficial whitelist."
     if eh_pdf_direto:
@@ -321,6 +557,18 @@ class ActiveDiscoverer:
         self.palavras_chave = list(self.desc_cfg.get("palavras_chave_relevancia", []))
         self.whitelist = list(self.desc_cfg.get("whitelist_autoaprovacao_pdf", []))
         self.bloqueados = list(self.desc_cfg.get("dominios_bloqueados_paywall_antibot", []))
+        self.termos_administrativos = list(
+            self.desc_cfg.get("termos_negativos_administrativos", DEFAULT_TERMOS_ADMINISTRATIVOS)
+        )
+        self.termos_outros_exames = list(
+            self.desc_cfg.get("termos_negativos_outros_exames", DEFAULT_TERMOS_OUTROS_EXAMES)
+        )
+        self.termos_navegacao = list(
+            self.desc_cfg.get("termos_navegacao_irrelevantes", DEFAULT_TERMOS_NAVEGACAO)
+        )
+        self.caminhos_navegacao = list(
+            self.desc_cfg.get("caminhos_navegacao_irrelevantes", DEFAULT_CAMINHOS_NAVEGACAO)
+        )
         self.respeitar_robots = bool(self.desc_cfg.get("respeitar_robots_txt", True))
         self.max_urls_por_dominio = int(self.desc_cfg.get("max_urls_por_dominio", 60))
         self.max_profundidade_sitemap = int(self.desc_cfg.get("max_profundidade_sitemap", 2))
@@ -407,6 +655,7 @@ class ActiveDiscoverer:
         origem: str,
         sistema_padrao: str = "",
         content_type: str = "",
+        pagina_origem: str = "",
     ) -> None:
         url_limpa = (url or "").strip().split("#")[0]
         if not url_limpa.startswith(("http://", "https://")):
@@ -415,12 +664,32 @@ class ActiveDiscoverer:
             return
         if dominio_bloqueado(url_limpa, self.bloqueados):
             return
-        if not texto_relevante_saeb_saepe(f"{url_limpa} {titulo}", self.palavras_chave):
+        if eh_link_administrativo(url_limpa, titulo, self.termos_administrativos):
+            logger.info("Link administrativo/licitatório descartado na descoberta: %s", url_limpa)
+            return
+        if eh_outro_exame_irrelevante(url_limpa, titulo, self.termos_outros_exames):
             return
 
         eh_pdf = eh_url_pdf_direto(url_limpa, content_type)
+        if eh_link_navegacao_ou_generico(
+            url_limpa,
+            titulo=titulo,
+            eh_pdf_direto=eh_pdf,
+            termos_nav=self.termos_navegacao,
+            caminhos_nav=self.caminhos_navegacao,
+            pagina_origem=pagina_origem,
+        ):
+            return
+        if not texto_relevante_saeb_saepe(f"{url_limpa} {titulo}", self.palavras_chave):
+            return
+
         status, motivo = classificar_status_descoberta(
-            url_limpa, eh_pdf, self.whitelist, self.bloqueados
+            url_limpa,
+            eh_pdf,
+            self.whitelist,
+            self.bloqueados,
+            titulo=titulo,
+            termos_administrativos=self.termos_administrativos,
         )
         if status == "Bloqueada":
             return
@@ -651,7 +920,10 @@ class ActiveDiscoverer:
             return []
 
         for a in soup.find_all("a", href=True):
-            href = urljoin(pagina_url, a["href"].strip())
+            raw_href = a["href"].strip()
+            if not raw_href or raw_href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+            href = urljoin(pagina_url, raw_href)
             texto = a.get_text(" ", strip=True)
             if eh_url_pdf_direto(href) or texto_relevante_saeb_saepe(
                 f"{href} {texto}", self.palavras_chave
@@ -663,6 +935,7 @@ class ActiveDiscoverer:
                     origem="html_links",
                     sistema_padrao=sistema_padrao,
                     content_type="application/pdf" if eh_url_pdf_direto(href) else "text/html",
+                    pagina_origem=pagina_url,
                 )
             if len(resultados) >= self.max_urls_por_dominio:
                 break

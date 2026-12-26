@@ -14,6 +14,9 @@ from src.discover import (
     classificar_status_descoberta,
     dominio_bloqueado,
     dominio_em_whitelist,
+    eh_link_administrativo,
+    eh_link_navegacao_ou_generico,
+    eh_outro_exame_irrelevante,
     extrair_sitemaps_de_robots,
 )
 
@@ -298,3 +301,61 @@ def test_novas_fontes_config_e_links_drive_e_blogger() -> None:
     assert links_warles[0].status == "Aguardando Aprovação"
     assert links_warles[0].disciplina_sugerida == "Matemática"
     assert links_warles[0].ano_sugerido == "5º ano"
+
+
+def test_filtro_negativo_rejeita_edital_licitacao_outros_exames_e_menus() -> None:
+    whitelist = [".gov.br", ".edu.br", "caeddigital.net"]
+    bloqueados = ["scribd.com"]
+
+    # 1. PDF de licitação/edital em .gov.br NUNCA pode ser autoaprovado
+    url_edital = "https://portal.educacao.pe.gov.br/wp-content/uploads/edital-pregao-saepe-lei-14133.pdf"
+    assert eh_link_administrativo(url_edital, "Termo de Referência - Minuta de Contrato SAEPE") is True
+    st_edital, _ = classificar_status_descoberta(
+        url_edital,
+        eh_pdf_direto=True,
+        whitelist=whitelist,
+        bloqueados=bloqueados,
+        titulo="Edital de Pregão Eletrônico - Malotes SAEPE",
+    )
+    assert st_edital == "Bloqueada"
+
+    # 2. Outros exames irrelevantes (ENEM, ENAMED, PND, ENCCEJA)
+    assert eh_outro_exame_irrelevante("https://www.gov.br/inep/pt-br/noticias/enem-gabarito", "Gabarito ENEM") is True
+    assert eh_outro_exame_irrelevante("https://www.gov.br/inep/pt-br/noticias/enamed-2026", "Avaliação ENAMED") is True
+    assert eh_outro_exame_irrelevante("https://www.gov.br/inep/pt-br/noticias/pnd-resultado", "Prova Nacional Docente PND") is True
+
+    # 3. Links de menu/navegação e páginas institucionais genéricas do INEP
+    pagina_saeb = "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb"
+    assert eh_link_navegacao_ou_generico(pagina_saeb, "Ir para o Conteúdo 1", pagina_origem=pagina_saeb) is True
+    assert eh_link_navegacao_ou_generico("https://www.gov.br/", "GOV.BR") is True
+    assert eh_link_navegacao_ou_generico(f"{pagina_saeb}/historico", "Histórico") is True
+    assert eh_link_navegacao_ou_generico(f"{pagina_saeb}/questionarios", "Questionários") is True
+    assert eh_link_navegacao_ou_generico(f"{pagina_saeb}/matrizes-e-escalas", "Matrizes e Escalas") is True
+
+    # 4. End-to-end na página HTML: mantém apenas o PDF real de simulado SAEB
+    html_inep_ruidoso = f"""
+    <html><body>
+      <a href="#main-content">Ir para o Conteúdo 1</a>
+      <a href="https://www.gov.br/">GOV.BR</a>
+      <a href="{pagina_saeb}/historico">Histórico</a>
+      <a href="{pagina_saeb}/questionarios">Questionários</a>
+      <a href="{pagina_saeb}/matrizes-e-escalas">Matrizes e Escalas</a>
+      <a href="https://www.gov.br/inep/pt-br/centrais-de-conteudo/noticias/enem/enem-gabarito">Gabarito ENEM 2026</a>
+      <a href="https://www.gov.br/inep/pt-br/centrais-de-conteudo/noticias/enamed/edital-enamed">ENAMED 2026</a>
+      <a href="https://www.gov.br/inep/pt-br/centrais-de-conteudo/noticias/pnd/pnd-avaliacao">PND 2026</a>
+      <a href="https://portal.educacao.pe.gov.br/uploads/termo-de-referencia-contrato-saepe.pdf">Termo de Referência SAEPE</a>
+      <a href="https://www.gov.br/inep/arquivos/caderno-simulado-saeb-9o-ano-matematica.pdf">Caderno Simulado SAEB 9º ano Matemática</a>
+    </body></html>
+    """
+    session = MagicMock()
+    session.headers = {}
+    session.get.side_effect = lambda url, **kw: (
+        _mock_response(status_code=404) if url.endswith("/robots.txt") else _mock_response(text=html_inep_ruidoso)
+    )
+
+    disc = ActiveDiscoverer(session=session)
+    links = disc.descobrir_links_pagina_html(pagina_saeb, sistema_padrao="SAEB")
+    assert [item.url for item in links] == [
+        "https://www.gov.br/inep/arquivos/caderno-simulado-saeb-9o-ano-matematica.pdf"
+    ]
+    assert links[0].status == "Aprovada"
