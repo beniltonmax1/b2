@@ -116,7 +116,11 @@ def test_monitor_camada1_e_leitura_entrada_pdfs_drive() -> None:
     mock_discoverer = MagicMock()
     mock_discoverer.executar_descoberta.return_value = []
 
-    pipeline = MonitorPipeline(client=mock_client, discoverer=mock_discoverer)
+    pipeline = MonitorPipeline(
+        client=mock_client,
+        discoverer=mock_discoverer,
+        warles_piloto_ativo=False,
+    )
     resumo = pipeline.executar(origem="manual", dry_run=False)
 
     assert resumo.pdfs_processados == 1

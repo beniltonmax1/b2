@@ -10,6 +10,9 @@
   },
   "descoberta": {
     "respeitar_robots_txt": true,
+    "warles_docx_piloto_ativo": true,
+    "max_warles_docx_por_rodada": 3,
+    "warles_piloto_path": "config/warles_piloto.json",
     "ssl_fallback_hosts_leitura": [
       "www.seduc.ce.gov.br"
     ],

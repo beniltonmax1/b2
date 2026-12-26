@@ -1,0 +1,330 @@
+"""Testes unitários do piloto de importação .docx do Prof. Warles (src/docx_parser.py)."""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+from pathlib import Path
+from unittest.mock import MagicMock
+
+from PIL import Image
+
+from src.docx_parser import (
+    DocxWarlesParser,
+    extrair_gabarito_html_warles,
+    extrair_numeros_questoes_compartilhadas,
+)
+from src.monitor import MonitorPipeline
+
+
+def _gerar_imagem_bytes(formato: str, cor: tuple[int, int, int] = (20, 90, 180)) -> bytes:
+    img = Image.new("RGB", (64, 48), color=cor)
+    buf = io.BytesIO()
+    img.save(buf, format=formato)
+    return buf.getvalue()
+
+
+def _montar_docx_warles_sintetico(
+    *,
+    cabecalho_extra: str = "",
+    descritor_celula_q1: str = "D",
+    descritor_celula_q2: str = "D",
+) -> bytes:
+    """Cria .docx mínimo em memória com o padrão real do Blog do Prof. Warles:
+    - Cabeçalho ESCOLA/Prof./Nome + logo (rId1 -> image1.png) que deve ser ignorado;
+    - Texto-base compartilhado para questões 01 e 02 com imagem PNG (rId2 -> image2.png);
+    - Questão 01 em tabela ('D' / 'Questão' / '0' + '1' em runs separados) com alternativas inline;
+    - Questão 02 em tabela ('D' / 'Questão' / '02') com imagem JPEG (rId3 -> image3.jpeg).
+    """
+    rels_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+      <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+      <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image3.jpeg"/>
+    </Relationships>
+    """
+
+    def _bloco_img(rid: str) -> str:
+        return (
+            f'<w:p><w:r><w:drawing>'
+            f'<a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/>'
+            f'</w:drawing></w:r></w:p>'
+        )
+
+    cab_xml = f"<w:p><w:r><w:t>{cabecalho_extra}</w:t></w:r></w:p>" if cabecalho_extra else ""
+
+    document_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:r><w:t>ESCOLA: ________________________</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Prof.: _________________________</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Nome: __________________________</w:t></w:r></w:p>
+        {_bloco_img("rId1")}
+        {cab_xml}
+
+        <w:p><w:r><w:t>Leia o texto abaixo e responda as questões 01 e 02.</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Os peixes descansam reduzindo o metabolismo durante a noite.</w:t></w:r></w:p>
+        {_bloco_img("rId2")}
+
+        <w:tbl>
+          <w:tr>
+            <w:tc><w:p><w:r><w:t>{descritor_celula_q1}</w:t></w:r></w:p></w:tc>
+            <w:tc>
+              <w:p><w:r><w:t>Questão</w:t></w:r></w:p>
+              <w:p><w:r><w:t>0</w:t></w:r><w:r><w:t>1</w:t></w:r></w:p>
+            </w:tc>
+          </w:tr>
+        </w:tbl>
+        <w:p><w:r><w:t>Qual ponto da reta representa a fração 3/5?</w:t></w:r></w:p>
+        <w:p><w:r><w:t>A) P.    B) Q.    C) R.    D) S.</w:t></w:r></w:p>
+
+        <w:tbl>
+          <w:tr>
+            <w:tc><w:p><w:r><w:t>{descritor_celula_q2}</w:t></w:r></w:p></w:tc>
+            <w:tc>
+              <w:p><w:r><w:t>Questão</w:t></w:r></w:p>
+              <w:p><w:r><w:t>02</w:t></w:r></w:p>
+            </w:tc>
+          </w:tr>
+        </w:tbl>
+        <w:p><w:r><w:t>De acordo com o texto e a tirinha abaixo, o assunto principal é</w:t></w:r></w:p>
+        {_bloco_img("rId3")}
+        <w:p><w:r><w:t>A) o funcionamento dos oceanos.</w:t></w:r></w:p>
+        <w:p><w:r><w:t>B) o modo como os peixes descansam.</w:t></w:r></w:p>
+        <w:p><w:r><w:t>C) a pesca esportiva.</w:t></w:r></w:p>
+        <w:p><w:r><w:t>D) a poluição marinha.</w:t></w:r></w:p>
+      </w:body>
+    </w:document>
+    """
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", document_xml.encode("utf-8"))
+        zf.writestr("word/_rels/document.xml.rels", rels_xml.encode("utf-8"))
+        zf.writestr("word/media/image1.png", _gerar_imagem_bytes("PNG", (200, 200, 200)))
+        zf.writestr("word/media/image2.png", _gerar_imagem_bytes("PNG", (10, 120, 40)))
+        zf.writestr("word/media/image3.jpeg", _gerar_imagem_bytes("JPEG", (180, 40, 20)))
+    return buf.getvalue()
+
+
+def test_docx_parser_extrai_questoes_texto_base_inline_e_converte_jpeg_para_png(tmp_path: Path) -> None:
+    assert extrair_numeros_questoes_compartilhadas("01, 02 e 03") == [1, 2, 3]
+    assert extrair_numeros_questoes_compartilhadas("05 a 07") == [5, 6, 7]
+
+    docx_bytes = _montar_docx_warles_sintetico(descritor_celula_q1="D18", descritor_celula_q2="D")
+    parser = DocxWarlesParser()
+    questoes = parser.extrair_de_bytes(
+        docx_bytes=docx_bytes,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        gabarito_mapa={1: "C", 2: "B"},
+        disciplina_padrao="Língua Portuguesa",
+        ano_padrao="5º ano",
+    )
+
+    assert len(questoes) == 2
+
+    q1, q2 = questoes[0], questoes[1]
+    # Questão 01: tabela com runs fragmentados "0"+"1", alternativas inline, texto-base anexado, descritor D18
+    assert q1.numero_origem == 1
+    assert "Os peixes descansam" in q1.enunciado
+    assert "fração 3/5" in q1.enunciado
+    assert q1.alternativas == {"A": "P.", "B": "Q.", "C": "R.", "D": "S."}
+    assert q1.gabarito == "C"
+    assert q1.descritor == "D18"
+    assert q1.status_revisao == "Pendente Revisão"
+    assert q1.tem_imagem is True
+    assert Path(q1.caminho_recorte_png).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+    # Questão 02: célula "D" vazia NÃO inventa descritor; imagem JPEG + imagem texto-base viram PNG válido
+    assert q2.numero_origem == 2
+    assert q2.descritor == ""
+    assert q2.gabarito == "B"
+    assert "Os peixes descansam" in q2.enunciado
+    assert len(q2.alternativas) == 4
+    assert q2.tem_imagem is True
+    png_q2 = Path(q2.caminho_recorte_png)
+    assert png_q2.exists()
+    assert png_q2.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(png_q2) as img_q2:
+        assert img_q2.format == "PNG"
+        assert img_q2.mode == "RGB"
+        # Compôs verticalmente a imagem do texto-base (48px) + a imagem JPEG da Q2 (48px) + 12px margem
+        assert img_q2.height == 48 + 48 + 12
+
+
+def test_pareamento_gabarito_tooltip_html_com_multiplos_simulados() -> None:
+    html_pagina = """
+    <html><body>
+      <table>
+        <tr>
+          <td>Simulado 01</td>
+          <td><a class="myButton" href=" https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/Simulado01.docx ">Download</a></td>
+          <td><a class="gabari">Gabarito<span class="tooltiptext">Gabarito: Simulado 01 <br>
+            (01): A &nbsp; (02): B &nbsp; (03): C</span></a></td>
+        </tr>
+        <tr>
+          <td>1ª A.D. - 2026</td>
+          <td><a class="myButton" href=" https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/1ªA.D-2026-(9ºAno-Mat-E.F)-(BPWarles).docx ">Download</a></td>
+          <td><a class="gabari">Gabarito<span class="tooltiptext">Gabarito: 1ª A.D. - 2026 <br>
+            (01): C &nbsp;&nbsp; (02): A &nbsp;&nbsp; (03): B &nbsp;&nbsp; (12): D</span></a></td>
+        </tr>
+      </table>
+    </body></html>
+    """
+    gab_sim2 = extrair_gabarito_html_warles(
+        html_pagina,
+        "https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/1ªA.D-2026-(9ºAno-Mat-E.F)-(BPWarles).docx",
+    )
+    assert gab_sim2 == {1: "C", 2: "A", 3: "B", 12: "D"}
+
+    gab_sim1 = extrair_gabarito_html_warles(
+        html_pagina,
+        "https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/Simulado01.docx",
+    )
+    assert gab_sim1 == {1: "A", 2: "B", 3: "C"}
+
+
+def test_docx_parser_rejeita_ensino_medio_e_edital_sem_gerar_png(tmp_path: Path) -> None:
+    parser = DocxWarlesParser()
+
+    # 1. URL de Ensino Médio (3ª série EM)
+    docx_valido = _montar_docx_warles_sintetico()
+    q_url_em = parser.extrair_de_bytes(
+        docx_bytes=docx_valido,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/3ªserie-EM/Simulado-3a-serie-EM.docx",
+        diretorio_recortes=tmp_path,
+        titulo_post="3ª Série EM - Matemática",
+    )
+    assert q_url_em == []
+    assert list(tmp_path.glob("*.png")) == []
+
+    # 2. Conteúdo de Ensino Médio dentro do DOCX
+    docx_texto_em = _montar_docx_warles_sintetico(cabecalho_extra="SIMULADO SAEB 3ª SÉRIE DO ENSINO MÉDIO")
+    q_txt_em = parser.extrair_de_bytes(
+        docx_bytes=docx_texto_em,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/simulado.docx",
+        diretorio_recortes=tmp_path,
+    )
+    assert q_txt_em == []
+    assert list(tmp_path.glob("*.png")) == []
+
+    # 3. Conteúdo administrativo (Lei 14.133) dentro do DOCX
+    docx_edital = _montar_docx_warles_sintetico(
+        cabecalho_extra="TERMO DE REFERÊNCIA - LEI Nº 14.133/2021 - CNDT"
+    )
+    q_edital = parser.extrair_de_bytes(
+        docx_bytes=docx_edital,
+        fonte_principal="https://portal.educacao.pe.gov.br/doc.docx",
+        diretorio_recortes=tmp_path,
+    )
+    assert q_edital == []
+    assert list(tmp_path.glob("*.png")) == []
+
+
+def test_piloto_warles_config_e_deduplicacao_em_duas_execucoes(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parent.parent
+    piloto_cfg = json.loads((root / "config" / "warles_piloto.json").read_text(encoding="utf-8"))
+    simulados = piloto_cfg["simulados"]
+    assert len(simulados) == 3
+    assert {s["ano_etapa"] for s in simulados} == {"5º ano", "8º ano", "9º ano"}
+
+    # Cria piloto temporário com 1 entrada para testar deduplicação entre 2 rodadas consecutivas
+    docx_bytes = _montar_docx_warles_sintetico()
+    url_dl = "https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx"
+    url_post = "https://profwarles.blogspot.com/2016/03/5-ano-lingua-portuguesa-simulados.html"
+    piloto_tmp = tmp_path / "warles_piloto_tmp.json"
+    piloto_tmp.write_text(
+        json.dumps(
+            {
+                "simulados": [
+                    {
+                        "titulo": "1ª P.D - 2026 (5º Ano - Língua Portuguesa)",
+                        "url_post": url_post,
+                        "url_download": url_dl,
+                        "disciplina": "Língua Portuguesa",
+                        "ano_etapa": "5º ano",
+                        "sistema": "SAEB",
+                        "ativo": True,
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    html_post = f"""
+    <table><tr>
+      <td><a href="{url_dl}">Download</a></td>
+      <td><a class="gabari">Gabarito<span class="tooltiptext">(01): C  (02): B</span></a></td>
+    </tr></table>
+    """
+
+    def _fake_get(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status.return_value = None
+        if url.endswith(".docx") or "blogdoprofwarles.com" in url:
+            resp.iter_content.return_value = [docx_bytes]
+            resp.content = docx_bytes
+        else:
+            resp.text = html_post
+            resp.content = html_post.encode("utf-8")
+        return resp
+
+    session = MagicMock()
+    session.headers = {}
+    session.get.side_effect = _fake_get
+
+    hashes_salvos: list[str] = []
+    questoes_salvas: list[dict] = []
+
+    mock_client = MagicMock()
+    mock_client.configurado = True
+    mock_client.listar_hashes_existentes.side_effect = lambda: {
+        "hashes_pdf": list(hashes_salvos),
+        "questoes_indice": list(questoes_salvas),
+    }
+    mock_client.listar_fontes_descobertas.return_value = []
+    mock_client.listar_entrada_pdfs.return_value = []
+    mock_client.listar_simulados.return_value = []
+    mock_client.listar_questoes.return_value = []
+    mock_client.upload_recorte_png.return_value = "https://drive.google.com/uc?export=view&id=png1"
+
+    def _fake_upsert(lote, origem="manual"):
+        for q in lote:
+            hashes_salvos.append(q["sha256_pdf_origem"])
+            questoes_salvas.append(q)
+        return {"ok": True, "inseridas": len(lote), "duplicatas_bloqueadas_c4": 0}
+
+    mock_client.upsert_questoes.side_effect = _fake_upsert
+
+    mock_discoverer = MagicMock()
+    mock_discoverer.executar_descoberta.return_value = []
+
+    pipeline = MonitorPipeline(
+        client=mock_client,
+        discoverer=mock_discoverer,
+        session=session,
+        warles_piloto_path=piloto_tmp,
+        warles_piloto_ativo=True,
+    )
+
+    # Rodada 1: importa as 2 questões com gabarito e status Pendente Revisão
+    r1 = pipeline.executar(origem="manual", dry_run=False)
+    assert r1.erros == 0
+    assert r1.questoes_novas == 2
+    assert r1.pdfs_duplicados_c1 == 0
+    assert len(questoes_salvas) == 2
+    assert {q["gabarito"] for q in questoes_salvas} == {"C", "B"}
+    assert all(q["status_revisao"] == "Pendente Revisão" for q in questoes_salvas)
+
+    # Rodada 2: mesmo DOCX -> Camada 1 bloqueia e NÃO duplica nenhuma questão
+    r2 = pipeline.executar(origem="manual", dry_run=False)
+    assert r2.erros == 0
+    assert r2.questoes_novas == 0
+    assert r2.pdfs_duplicados_c1 == 1
+    assert len(questoes_salvas) == 2

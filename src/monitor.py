@@ -39,6 +39,11 @@ from src.discover import (
     eh_etapa_ou_exame_bloqueado,
     eh_link_administrativo,
 )
+from src.docx_parser import (
+    DocxWarlesParser,
+    extrair_gabarito_html_warles,
+    normalizar_url_download,
+)
 from src.parser import PDFQuestionParser
 from src.sheets_client import AppsScriptClient
 
@@ -49,6 +54,7 @@ DEFAULT_SETTINGS_PATH = ROOT_DIR / "config" / "settings.json"
 DEFAULT_SOURCES_PATH = ROOT_DIR / "config" / "sources.json"
 DEFAULT_SEED_DOMAINS_PATH = ROOT_DIR / "config" / "seed_domains.json"
 DEFAULT_MATRIZ_PATH = ROOT_DIR / "config" / "matriz_descritores.json"
+DEFAULT_WARLES_PILOTO_PATH = ROOT_DIR / "config" / "warles_piloto.json"
 
 
 @dataclass
@@ -175,6 +181,9 @@ class MonitorPipeline:
         parser: PDFQuestionParser | None = None,
         session: requests.Session | None = None,
         regenerador_callback: Any | None = None,
+        warles_piloto_path: Path | str | None = DEFAULT_WARLES_PILOTO_PATH,
+        docx_parser: DocxWarlesParser | None = None,
+        warles_piloto_ativo: bool | None = None,
     ) -> None:
         self.settings = carregar_json(settings_path)
         self.sources_cfg = carregar_json(sources_path)
@@ -184,6 +193,29 @@ class MonitorPipeline:
         self.http_cfg = self.settings.get("http", {})
         self.timeout = int(self.http_cfg.get("timeout_segundos", 25))
         self.max_pdf_bytes = int(self.http_cfg.get("tamanho_maximo_pdf_mb", 35)) * 1024 * 1024
+
+        desc_cfg = self.settings.get("descoberta", {})
+        piloto_cfg_ativo = desc_cfg.get(
+            "warles_docx_piloto_ativo",
+            self.settings.get("warles_docx_piloto_ativo", False),
+        )
+        self.warles_piloto_ativo = (
+            bool(piloto_cfg_ativo) if warles_piloto_ativo is None else bool(warles_piloto_ativo)
+        )
+        max_piloto_cfg = int(
+            desc_cfg.get(
+                "max_warles_docx_por_rodada",
+                self.settings.get("max_warles_docx_por_rodada", 3),
+            )
+        )
+        # Limite estrito de segurança do piloto: no máximo 3 arquivos .docx por rodada
+        self.max_warles_docx_por_rodada = min(3, max(0, max_piloto_cfg))
+
+        self.warles_piloto_cfg: dict[str, Any] = {}
+        if warles_piloto_path:
+            piloto_p = Path(warles_piloto_path)
+            if piloto_p.exists():
+                self.warles_piloto_cfg = carregar_json(piloto_p)
 
         self.session = session or requests.Session()
         self.session.headers.update(
@@ -196,6 +228,10 @@ class MonitorPipeline:
             session=self.session,
         )
         self.parser = parser or PDFQuestionParser(
+            settings_path=settings_path,
+            matriz_path=matriz_path,
+        )
+        self.docx_parser = docx_parser or DocxWarlesParser(
             settings_path=settings_path,
             matriz_path=matriz_path,
         )
@@ -220,39 +256,39 @@ class MonitorPipeline:
             return None
         return conteudo
 
-    def _processar_pdf_bytes(
+    def _baixar_docx_http(self, url: str) -> bytes | None:
+        url_req = normalizar_url_download(url)
+        resp = self.session.get(url_req, timeout=self.timeout, stream=True)
+        resp.raise_for_status()
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > self.max_pdf_bytes:
+                logger.warning("DOCX excede limite configurado (%s bytes): %s", self.max_pdf_bytes, url)
+                return None
+            chunks.append(chunk)
+        conteudo = b"".join(chunks)
+        if not conteudo.startswith(b"PK\x03\x04"):
+            logger.info("Conteúdo baixado não é DOCX/ZIP válido: %s", url)
+            return None
+        return conteudo
+
+    def _baixar_html_http(self, url: str) -> str:
+        resp = self.session.get(url, timeout=self.timeout)
+        resp.raise_for_status()
+        return resp.text or ""
+
+    def _registrar_questoes_extraidas(
         self,
-        pdf_bytes: bytes,
-        fonte_label: str,
-        hashes_pdf: set[str],
+        questoes: list[Any],
         indice_questoes: list[dict[str, Any]],
         resumo: ResumoExecucao,
         dry_run: bool,
-        recortes_dir: Path,
-        sistema_padrao: str = "",
-        disciplina_padrao: str = "",
-        ano_padrao: str = "",
-    ) -> str:
-        """Aplica Camada 1 -> Parser -> Camadas 2/3 -> Upload recortes -> Camada 4."""
-        sha_pdf = sha256_bytes(pdf_bytes)
-
-        # Camada 1: deduplicação do PDF por SHA-256 antes de abrir/ler
-        if sha_pdf in hashes_pdf:
-            resumo.pdfs_duplicados_c1 += 1
-            logger.info("[Camada 1] PDF idêntico já processado (%s): %s", sha_pdf[:12], fonte_label)
-            return sha_pdf
-
-        questoes = self.parser.extrair_de_bytes(
-            pdf_bytes=pdf_bytes,
-            fonte_principal=fonte_label,
-            diretorio_recortes=recortes_dir,
-            sistema_padrao=sistema_padrao,
-            disciplina_padrao=disciplina_padrao,
-            ano_padrao=ano_padrao,
-        )
-        resumo.pdfs_processados += 1
-        hashes_pdf.add(sha_pdf)
-
+    ) -> None:
+        """Aplica Camadas 2/3 -> Upload PNGs -> Camada 4 para questões extraídas (PDF ou DOCX)."""
         lote_para_envio: list[dict[str, Any]] = []
         for q in questoes:
             rec = q.to_sheet_record()
@@ -302,7 +338,77 @@ class MonitorPipeline:
             else:
                 resumo.questoes_novas += len(lote_para_envio)
 
+    def _processar_pdf_bytes(
+        self,
+        pdf_bytes: bytes,
+        fonte_label: str,
+        hashes_pdf: set[str],
+        indice_questoes: list[dict[str, Any]],
+        resumo: ResumoExecucao,
+        dry_run: bool,
+        recortes_dir: Path,
+        sistema_padrao: str = "",
+        disciplina_padrao: str = "",
+        ano_padrao: str = "",
+    ) -> str:
+        """Aplica Camada 1 -> Parser -> Camadas 2/3 -> Upload recortes -> Camada 4."""
+        sha_pdf = sha256_bytes(pdf_bytes)
+
+        # Camada 1: deduplicação do PDF por SHA-256 antes de abrir/ler
+        if sha_pdf in hashes_pdf:
+            resumo.pdfs_duplicados_c1 += 1
+            logger.info("[Camada 1] PDF idêntico já processado (%s): %s", sha_pdf[:12], fonte_label)
+            return sha_pdf
+
+        questoes = self.parser.extrair_de_bytes(
+            pdf_bytes=pdf_bytes,
+            fonte_principal=fonte_label,
+            diretorio_recortes=recortes_dir,
+            sistema_padrao=sistema_padrao,
+            disciplina_padrao=disciplina_padrao,
+            ano_padrao=ano_padrao,
+        )
+        resumo.pdfs_processados += 1
+        hashes_pdf.add(sha_pdf)
+        self._registrar_questoes_extraidas(questoes, indice_questoes, resumo, dry_run)
         return sha_pdf
+
+    def _processar_docx_warles_bytes(
+        self,
+        docx_bytes: bytes,
+        fonte_label: str,
+        hashes_pdf: set[str],
+        indice_questoes: list[dict[str, Any]],
+        resumo: ResumoExecucao,
+        dry_run: bool,
+        recortes_dir: Path,
+        gabarito_mapa: dict[int, str] | None = None,
+        sistema_padrao: str = "SAEB",
+        disciplina_padrao: str = "",
+        ano_padrao: str = "",
+        titulo_post: str = "",
+    ) -> str:
+        """Processa um simulado .docx do piloto Warles reaproveitando deduplicação C1/C2/C3/C4."""
+        sha_docx = sha256_bytes(docx_bytes)
+        if sha_docx in hashes_pdf:
+            resumo.pdfs_duplicados_c1 += 1
+            logger.info("[Camada 1] DOCX idêntico já processado (%s): %s", sha_docx[:12], fonte_label)
+            return sha_docx
+
+        questoes = self.docx_parser.extrair_de_bytes(
+            docx_bytes=docx_bytes,
+            fonte_principal=fonte_label,
+            diretorio_recortes=recortes_dir,
+            gabarito_mapa=gabarito_mapa,
+            sistema_padrao=sistema_padrao,
+            disciplina_padrao=disciplina_padrao,
+            ano_padrao=ano_padrao,
+            titulo_post=titulo_post,
+        )
+        resumo.pdfs_processados += 1
+        hashes_pdf.add(sha_docx)
+        self._registrar_questoes_extraidas(questoes, indice_questoes, resumo, dry_run)
+        return sha_docx
 
     def executar(self, origem: str = "cron_semanal", dry_run: bool = False) -> ResumoExecucao:
         """Executa o fluxo completo de descoberta, extração, deduplicação e atualização."""
@@ -430,6 +536,73 @@ class MonitorPipeline:
                     except Exception as exc:
                         resumo.erros += 1
                         erros_lista.append(f"entrada_pdfs({nome}): {exc}")
+
+            # 4c. Piloto controlado: simulados .docx do Prof. Warles (máx. 3 por rodada)
+            if self.warles_piloto_ativo and self.max_warles_docx_por_rodada > 0:
+                entradas_piloto = [
+                    item
+                    for item in self.warles_piloto_cfg.get("simulados", [])
+                    if item.get("ativo", True)
+                ][: self.max_warles_docx_por_rodada]
+
+                html_cache: dict[str, str] = {}
+                for entrada in entradas_piloto:
+                    url_dl = str(entrada.get("url_download", "") or "").strip()
+                    url_post = str(entrada.get("url_post", "") or "").strip()
+                    titulo_sim = str(entrada.get("titulo", "") or "").strip()
+                    if not url_dl:
+                        continue
+                    if eh_link_administrativo(url_dl, titulo_sim):
+                        logger.info("[Piloto Warles] Ignorando link administrativo: %s", url_dl)
+                        continue
+                    bloq_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(url_dl, titulo_sim)
+                    if bloq_etapa:
+                        logger.info(
+                            "[Piloto Warles] Ignorando etapa/exame fora do EF 5º-9º (%s): %s",
+                            motivo_etapa,
+                            url_dl,
+                        )
+                        continue
+                    try:
+                        docx_bytes = self._baixar_docx_http(url_dl)
+                        if not docx_bytes:
+                            continue
+                        sha_cand = sha256_bytes(docx_bytes)
+                        if sha_cand in hashes_pdf:
+                            resumo.pdfs_duplicados_c1 += 1
+                            logger.info(
+                                "[Piloto Warles][Camada 1] DOCX já processado (%s): %s",
+                                sha_cand[:12],
+                                url_dl,
+                            )
+                            continue
+
+                        gabarito_mapa: dict[int, str] = {}
+                        if url_post:
+                            if url_post not in html_cache:
+                                html_cache[url_post] = self._baixar_html_http(url_post)
+                            gabarito_mapa = extrair_gabarito_html_warles(
+                                html_cache[url_post], url_dl
+                            )
+
+                        self._processar_docx_warles_bytes(
+                            docx_bytes=docx_bytes,
+                            fonte_label=url_dl,
+                            hashes_pdf=hashes_pdf,
+                            indice_questoes=indice_questoes,
+                            resumo=resumo,
+                            dry_run=dry_run,
+                            recortes_dir=recortes_dir,
+                            gabarito_mapa=gabarito_mapa,
+                            sistema_padrao=str(entrada.get("sistema", "SAEB") or "SAEB"),
+                            disciplina_padrao=str(entrada.get("disciplina", "") or ""),
+                            ano_padrao=str(entrada.get("ano_etapa", "") or ""),
+                            titulo_post=titulo_sim,
+                        )
+                    except Exception as exc:
+                        logger.warning("[Piloto Warles] Falha em %s: %s", url_dl, exc)
+                        resumo.erros += 1
+                        erros_lista.append(f"warles_docx({url_dl}): {exc}")
 
         # 5. Regeneração condicional de simulados com atualizacao_automatica = "SIM"
         if not dry_run and self.client.configurado:
