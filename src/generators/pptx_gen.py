@@ -116,12 +116,12 @@ def gerar_pptx(
 
         if cabecalho_img:
             _adicionar_imagem_proporcional_pptx(slide, cabecalho_img, 0.5, 0.15, 12.3, 0.65)
-            topo_y = Inches(0.95)
+            topo_y_in = 0.95
         else:
-            topo_y = Inches(0.35)
+            topo_y_in = 0.35
 
         # Cabeçalho da questão
-        tb_hdr = slide.shapes.add_textbox(Inches(0.5), topo_y, Inches(12.3), Inches(0.45))
+        tb_hdr = slide.shapes.add_textbox(Inches(0.5), Inches(topo_y_in), Inches(12.3), Inches(0.45))
         p_hdr = tb_hdr.text_frame.paragraphs[0]
         descritor = str(q.get("descritor", "") or "").strip()
         p_hdr.text = f"Questão {idx:02d}" + (f"   |   {descritor}" if descritor else "")
@@ -130,21 +130,21 @@ def gerar_pptx(
         p_hdr.font.color.rgb = AZUL_ESCURO
 
         img_path = resolver_imagem_local(q, cache_dir=cache_dir)
-        corpo_y = topo_y + Inches(0.55)
+        corpo_y_in = topo_y_in + 0.55
 
         if img_path:
             # Layout em 2 colunas: texto à esquerda, recorte PNG à direita preservando proporção exata
-            tb_body = slide.shapes.add_textbox(Inches(0.5), corpo_y, Inches(6.5), Inches(5.6))
+            tb_body = slide.shapes.add_textbox(Inches(0.5), Inches(corpo_y_in), Inches(6.5), Inches(5.6))
             _adicionar_imagem_proporcional_pptx(
                 slide,
                 img_path,
                 left_in=7.2,
-                top_in=corpo_y.inches + 0.05,
+                top_in=corpo_y_in + 0.05,
                 max_width_in=5.6,
                 max_height_in=5.5,
             )
         else:
-            tb_body = slide.shapes.add_textbox(Inches(0.5), corpo_y, Inches(12.3), Inches(5.7))
+            tb_body = slide.shapes.add_textbox(Inches(0.5), Inches(corpo_y_in), Inches(12.3), Inches(5.7))
 
         tf = tb_body.text_frame
         tf.word_wrap = True
