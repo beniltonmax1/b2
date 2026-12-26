@@ -10,6 +10,9 @@
   },
   "descoberta": {
     "respeitar_robots_txt": true,
+    "ssl_fallback_hosts_leitura": [
+      "www.seduc.ce.gov.br"
+    ],
     "max_urls_por_dominio": 60,
     "max_profundidade_sitemap": 2,
     "palavras_chave_relevancia": [

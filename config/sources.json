@@ -3,8 +3,8 @@
   "fontes": [
     {
       "id_fonte": "SRC-INEP-SAEB",
-      "nome": "INEP - Provas e Gabaritos SAEB / Prova Brasil",
-      "url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb/provas-e-gabaritos",
+      "nome": "INEP - Portal SAEB / Prova Brasil",
+      "url": "https://www.gov.br/inep/pt-br/areas-de-atuacao/avaliacao-e-exames-educacionais/saeb",
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
@@ -37,13 +37,35 @@
     {
       "id_fonte": "SRC-SEDUC-CE-SPAECE-SAEB",
       "nome": "SEDUC/CE - Cadernos de Atividades e Descritores SAEB",
-      "url": "https://www.seduc.ce.gov.br/",
+      "url": "https://www.ce.gov.br/seduc/",
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
       "anos": ["5º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
+    },
+    {
+      "id_fonte": "SRC-SEE-MG-SAEB",
+      "nome": "SEE-MG - Portal das Avaliações (Simulados SAEB)",
+      "url": "https://avaliacoes.educacao.mg.gov.br/avalia%C3%A7%C3%B5es-nacionais/simulados-saeb",
+      "tipo": "pagina_indice",
+      "sistema": "SAEB",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": true
+    },
+    {
+      "id_fonte": "SRC-PROF-WARLES",
+      "nome": "Blog do Prof. Warles - Simulados SAEB / Prova Brasil (requer aprovação manual)",
+      "url": "https://profwarles.blogspot.com/",
+      "tipo": "pagina_indice",
+      "sistema": "SAEB",
+      "disciplinas": ["Matemática", "Língua Portuguesa"],
+      "anos": ["5º ano", "6º ano", "7º ano", "8º ano", "9º ano"],
+      "ativa": true,
+      "aprovacao_automatica": false
     }
   ]
 }

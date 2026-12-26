@@ -8,7 +8,6 @@
       "sistema_padrao": "SAEB",
       "estrategias": ["sitemap", "html_links"],
       "sitemaps": [
-        "https://www.gov.br/inep/sitemap.xml.gz",
         "https://www.gov.br/inep/sitemap.xml"
       ],
       "feeds_rss": [],
@@ -20,10 +19,8 @@
       "dominio": "avaliacaoemonitoramentopernambuco.caeddigital.net",
       "base_url": "https://avaliacaoemonitoramentopernambuco.caeddigital.net",
       "sistema_padrao": "SAEPE",
-      "estrategias": ["sitemap", "html_links"],
-      "sitemaps": [
-        "https://avaliacaoemonitoramentopernambuco.caeddigital.net/sitemap.xml"
-      ],
+      "estrategias": ["html_links"],
+      "sitemaps": [],
       "feeds_rss": [],
       "cms_apis": [],
       "ativo": true
@@ -35,8 +32,7 @@
       "sistema_padrao": "SAEPE",
       "estrategias": ["sitemap", "rss", "wordpress_api"],
       "sitemaps": [
-        "https://portal.educacao.pe.gov.br/sitemap_index.xml",
-        "https://portal.educacao.pe.gov.br/sitemap.xml"
+        "https://portal.educacao.pe.gov.br/wp-sitemap.xml"
       ],
       "feeds_rss": [
         "https://portal.educacao.pe.gov.br/feed/"
@@ -55,7 +51,7 @@
       "sistema_padrao": "SAEB",
       "estrategias": ["sitemap", "wordpress_api"],
       "sitemaps": [
-        "https://portal.educacao.go.gov.br/sitemap_index.xml"
+        "https://portal.educacao.go.gov.br/wp-sitemap.xml"
       ],
       "feeds_rss": [
         "https://portal.educacao.go.gov.br/feed/"
@@ -68,19 +64,46 @@
     },
     {
       "nome": "SEDUC Ceará - Materiais SAEB",
-      "dominio": "www.seduc.ce.gov.br",
-      "base_url": "https://www.seduc.ce.gov.br",
+      "dominio": "www.ce.gov.br",
+      "base_url": "https://www.ce.gov.br/seduc",
       "sistema_padrao": "SAEB",
       "estrategias": ["sitemap", "wordpress_api"],
       "sitemaps": [
-        "https://www.seduc.ce.gov.br/sitemap_index.xml"
+        "https://www.ce.gov.br/seduc/sitemap_index.xml"
       ],
       "feeds_rss": [
-        "https://www.seduc.ce.gov.br/feed/"
+        "https://www.ce.gov.br/seduc/feed/"
       ],
       "cms_apis": [
-        "https://www.seduc.ce.gov.br/wp-json/wp/v2/posts?search=saeb&per_page=20"
+        "https://www.ce.gov.br/seduc/wp-json/wp/v2/posts?search=saeb&per_page=20"
       ],
+      "ativo": true
+    },
+    {
+      "nome": "SEE-MG - Portal das Avaliações (Simulados SAEB)",
+      "dominio": "avaliacoes.educacao.mg.gov.br",
+      "base_url": "https://avaliacoes.educacao.mg.gov.br/avalia%C3%A7%C3%B5es-nacionais/simulados-saeb",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["html_links"],
+      "sitemaps": [],
+      "feeds_rss": [],
+      "cms_apis": [],
+      "ativo": true
+    },
+    {
+      "nome": "Blog do Prof. Warles (requer aprovação manual)",
+      "dominio": "profwarles.blogspot.com",
+      "base_url": "https://profwarles.blogspot.com/",
+      "sistema_padrao": "SAEB",
+      "estrategias": ["sitemap", "rss", "html_links"],
+      "sitemaps": [
+        "https://profwarles.blogspot.com/sitemap.xml"
+      ],
+      "feeds_rss": [
+        "https://profwarles.blogspot.com/feeds/posts/default?alt=rss&q=saeb&max-results=25",
+        "https://profwarles.blogspot.com/feeds/posts/default?alt=rss&q=simulado&max-results=25"
+      ],
+      "cms_apis": [],
       "ativo": true
     },
     {
