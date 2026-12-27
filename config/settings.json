@@ -11,8 +11,8 @@
   "descoberta": {
     "respeitar_robots_txt": true,
     "warles_docx_piloto_ativo": true,
-    "max_warles_docx_por_rodada": 20,
-    "warles_lote_arquivo": "config/warles_lote4.json",
+    "max_warles_docx_por_rodada": 25,
+    "warles_lote_arquivo": "config/warles_lote5.json",
     "warles_piloto_path": "config/warles_piloto.json",
     "warles_gabaritos_path": "config/warles_gabaritos.json",
     "ssl_fallback_hosts_leitura": [

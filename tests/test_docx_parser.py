@@ -554,10 +554,10 @@ def test_descritor_por_descritor_e_lote1_gabaritos_sem_bom_e_grau_ordinal(tmp_pa
     assert len(qs_mat8) == 2
     assert all(q.descritor == "" for q in qs_mat8)
 
-    # 4. MonitorPipeline carrega warles_lote4.json automaticamente com limite 20
+    # 4. MonitorPipeline carrega warles_lote5.json automaticamente com limite 25
     pipe = MonitorPipeline(client=MagicMock(), discoverer=MagicMock())
-    assert pipe.max_warles_docx_por_rodada == 20
-    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 20
+    assert pipe.max_warles_docx_por_rodada == 25
+    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 25
 
 
 def _montar_docx_sequencia_customizada(
@@ -810,6 +810,30 @@ def test_carregamento_lote2_e_gabaritos_utf8_sem_bom() -> None:
         gab4 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
         assert len(gab4) == 12
         assert all(v in {"A", "B", "C", "D"} for v in gab4.values())
+
+    # Valida também Lote 5 (25 simulados inéditos: 12x12q + 13x10q, sem sobrepor piloto/Lotes 1-4, UTF-8 sem BOM)
+    raw_lote5 = (root / "config" / "warles_lote5.json").read_bytes()
+    assert not raw_lote5.startswith(b"\xef\xbb\xbf"), "warles_lote5.json contém BOM UTF-8"
+    lote4_urls = {s["url_download"] for s in lote4}
+    usados_ate_l4 = usados_ate_l3 | lote4_urls
+    lote5 = json.loads(raw_lote5.decode("utf-8"))["simulados"]
+    assert len(lote5) == 25
+    assert len({s["url_download"] for s in lote5}) == 25
+    assert all(s["url_download"] not in usados_ate_l4 for s in lote5)
+    assert all("/Simulado/" in s["url_download"] and "/PorDescritor/" not in s["url_download"] for s in lote5)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote5)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote5)
+    assert len(gabs_json) >= 90
+    assert total_gabs >= 1054
+    tamanhos_lote5 = []
+    for item in lote5:
+        gab5 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab5) in {10, 12}
+        assert all(v in {"A", "B", "C", "D"} for v in gab5.values())
+        tamanhos_lote5.append(len(gab5))
+    assert tamanhos_lote5.count(12) == 12
+    assert tamanhos_lote5.count(10) == 13
+    assert sum(tamanhos_lote5) == 274
 
 
 
