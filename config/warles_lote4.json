@@ -1,0 +1,185 @@
+{
+    "descricao":  "Lote 4 do Prof. Warles: 20 simulados .docx inéditos de Simulado/ (6º ao 9º ano EF, Matemática e Língua Portuguesa, 5 por ano e 10 por disciplina, edições 2024/2023/2022/2019/2018) com HTTP 200, ZIP/OOXML válido, 0 OMML, 0 filtros negativos acionados e gabaritos completos em config/warles_gabaritos.json.",
+    "simulados":  [
+                      {
+                          "titulo":  "1ª P.D - 2024 (6º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/11/6-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/6ºAno-EF/1ªP.D-2024-(6ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "6º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª A.F - 2024 (7º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/11/7-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/7ºAno-EF/1ªA.F-2024-(7ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "7º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª A.F - 2024 (7º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/11/7-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/7ºAno-EF/2ªA.F-2024-(7ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "7º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª A.F - 2024 (8º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2017/11/8-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/8ºAno-EF/1ªA.F-2024-(8ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "8º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª A.F - 2024 (8º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2017/11/8-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/8ºAno-EF/2ªA.F-2024-(8ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "8º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª P.D - 2024 (8º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2017/11/8-ano-simulados-portugues.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/8ºAno-EF/2ªP.D-2024-(8ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "8º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª A.F - 2024 (9º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/2ªA.F-2024-(9ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "9º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "3ª P.D - 2022 (9º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/3ªP.D-2022-(9ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "9º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª P.D - 2019 (9º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªP.D-2019-(9ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "9º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª P.D - 2019 (9º Ano - Língua Portuguesa)",
+                          "url_post":  "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/2ªP.D-2019-(9ºAno-Port-E.F)-(BPWarles).docx",
+                          "disciplina":  "Língua Portuguesa",
+                          "ano_etapa":  "9º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "3ª P.D - 2022 (6º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/6-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/6°Ano-EF/3ªP.D-2022-(6ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "6º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª P.D - 2019 (6º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/6-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/6°Ano-EF/1ªP.D-2019-(6ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "6º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª P.D - 2019 (6º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/6-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/6°Ano-EF/2ªP.D-2019-(6ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "6º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª P.D - 2018 (6º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/6-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/6°Ano-EF/1ªP.D-2018-(6ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "6º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "3ª P.D - 2022 (7º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/7-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/7°Ano-EF/3ªP.D-2022-(7ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "7º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª P.D - 2018 (7º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/7-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/7°Ano-EF/2ªP.D-2018-(7ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "7º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "3ª P.D - 2018 (7º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/7-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/7°Ano-EF/3ªP.D-2018-(7ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "7º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "2ª A.F - 2024 (8º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/8-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/8°Ano-EF/2ªA.F-2024-(8ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "8º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "1ª P.D - 2023 (8º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2016/09/8-ano-matematica-simulados.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/8°Ano-EF/1ªP.D-2023-(8ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "8º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      },
+                      {
+                          "titulo":  "3ª P.D - 2022 (9º Ano - Matemática)",
+                          "url_post":  "https://profwarles.blogspot.com/2012/07/simulados-preparatorio-para-prova.html",
+                          "url_download":  "https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/3ªP.D-2022-(9ºAno-Mat-E.F)-(BPWarles).docx",
+                          "disciplina":  "Matemática",
+                          "ano_etapa":  "9º ano",
+                          "sistema":  "SAEB",
+                          "ativo":  true
+                      }
+                  ]
+}

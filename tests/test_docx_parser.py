@@ -554,10 +554,10 @@ def test_descritor_por_descritor_e_lote1_gabaritos_sem_bom_e_grau_ordinal(tmp_pa
     assert len(qs_mat8) == 2
     assert all(q.descritor == "" for q in qs_mat8)
 
-    # 4. MonitorPipeline carrega warles_lote2.json automaticamente com limite 15
+    # 4. MonitorPipeline carrega warles_lote4.json automaticamente com limite 20
     pipe = MonitorPipeline(client=MagicMock(), discoverer=MagicMock())
-    assert pipe.max_warles_docx_por_rodada == 15
-    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 15
+    assert pipe.max_warles_docx_por_rodada == 20
+    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 20
 
 
 def _montar_docx_sequencia_customizada(
@@ -791,6 +791,25 @@ def test_carregamento_lote2_e_gabaritos_utf8_sem_bom() -> None:
         gab3 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
         assert len(gab3) == 12
         assert all(v in {"A", "B", "C", "D"} for v in gab3.values())
+
+    # Valida também Lote 4 (20 simulados inéditos sem sobrepor piloto/Lote 1/Lote 2/Lote 3, UTF-8 sem BOM)
+    raw_lote4 = (root / "config" / "warles_lote4.json").read_bytes()
+    assert not raw_lote4.startswith(b"\xef\xbb\xbf"), "warles_lote4.json contém BOM UTF-8"
+    lote3_urls = {s["url_download"] for s in lote3}
+    usados_ate_l3 = usados_ate_l2 | lote3_urls
+    lote4 = json.loads(raw_lote4.decode("utf-8"))["simulados"]
+    assert len(lote4) == 20
+    assert len({s["url_download"] for s in lote4}) == 20
+    assert all(s["url_download"] not in usados_ate_l3 for s in lote4)
+    assert all("/Simulado/" in s["url_download"] and "/PorDescritor/" not in s["url_download"] for s in lote4)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote4)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote4)
+    assert len(gabs_json) >= 65
+    assert total_gabs >= 780
+    for item in lote4:
+        gab4 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab4) == 12
+        assert all(v in {"A", "B", "C", "D"} for v in gab4.values())
 
 
 
