@@ -83,9 +83,11 @@ _TEXTO_BASE_COMPARTILHADO_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Marcador de início de questão em parágrafo solto ("QUESTÃO 01", "Questão 1")
+# Marcador de início de questão em parágrafo solto ("QUESTÃO 01", "Questão 1",
+# ou formato 2024/2025 do Warles: "D19 Questão 01 –––––––––––◊", "D53 Questão 02 ––––◊")
 _PARAGRAFO_QUESTAO_RE = re.compile(
-    r"^\s*(?:quest[aã]o|item)\s*n?[º°.]?\s*(\d{1,3})\s*[-–—:.)]*\s*(.*)$",
+    r"^\s*(?:(?:[A-Z]{1,3}[-_]?\d{0,3}[._]?\d{0,2}|D\s*_*\s*)\s+)?"
+    r"(?:quest[aã]o|item)\s*n?[º°.]?\s*(\d{1,3})\s*[-–—_:.)◊◆●•|]*\s*(.*)$",
     re.IGNORECASE,
 )
 
@@ -821,15 +823,43 @@ class DocxWarlesParser:
         )
 
         questoes_final: list[QuestaoExtraida] = []
-        for qb in questoes_brutas:
-            num_q = qb["numero"]
+        nums_brutos = [qb["numero"] for qb in questoes_brutas]
+        tem_num_repetido = len(set(nums_brutos)) < len(nums_brutos)
+        num_fora_de_ordem = any(
+            nums_brutos[i] <= nums_brutos[i - 1] for i in range(1, len(nums_brutos))
+        )
+        if tem_num_repetido or num_fora_de_ordem:
+            logger.warning(
+                "DOCX com numeração de questões repetida ou fora de ordem (%s): sequencia=%s",
+                fonte_principal or sha_doc[:12],
+                nums_brutos,
+            )
+
+        gabaritos_sequenciais = bool(gabaritos) and (
+            set(gabaritos.keys()) == set(range(1, len(questoes_brutas) + 1))
+        )
+        usar_ordinal_gabarito = tem_num_repetido or (
+            bool(gabaritos)
+            and len(questoes_brutas) == len(gabaritos)
+            and gabaritos_sequenciais
+        )
+        nomes_png_usados: set[str] = set()
+
+        for idx_ord, qb in enumerate(questoes_brutas, start=1):
+            num_rotulo = qb["numero"]
+            num_q = idx_ord if usar_ordinal_gabarito else num_rotulo
             gabarito = str(gabaritos.get(num_q, "") or "").strip().upper()
 
             # Coleta antecipada de imagens (texto-base + questão) para suportar alternativas em imagem
             rids_finais: list[str] = []
             tb_txt = ""
-            if num_q in textos_compartilhados:
-                tb_txt, tb_img_rids = textos_compartilhados[num_q]
+            chave_tb = (
+                num_q
+                if num_q in textos_compartilhados
+                else (num_rotulo if num_rotulo in textos_compartilhados else None)
+            )
+            if chave_tb is not None:
+                tb_txt, tb_img_rids = textos_compartilhados[chave_tb]
                 for r in tb_img_rids:
                     if r not in rids_finais:
                         rids_finais.append(r)
@@ -904,6 +934,9 @@ class DocxWarlesParser:
                 )
                 if recortes_dir is not None:
                     nome_png = f"{sha_doc[:12]}_docx_q{num_q:02d}.png"
+                    if nome_png in nomes_png_usados:
+                        nome_png = f"{sha_doc[:12]}_docx_q{num_q:02d}_i{idx_ord:02d}.png"
+                    nomes_png_usados.add(nome_png)
                     out_path = recortes_dir / nome_png
                     out_path.write_bytes(png_bytes)
                     caminho_png = str(out_path)

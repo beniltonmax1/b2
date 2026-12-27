@@ -554,9 +554,226 @@ def test_descritor_por_descritor_e_lote1_gabaritos_sem_bom_e_grau_ordinal(tmp_pa
     assert len(qs_mat8) == 2
     assert all(q.descritor == "" for q in qs_mat8)
 
-    # 4. MonitorPipeline carrega warles_lote1.json automaticamente com limite 12
+    # 4. MonitorPipeline carrega warles_lote2.json automaticamente com limite 15
     pipe = MonitorPipeline(client=MagicMock(), discoverer=MagicMock())
-    assert pipe.max_warles_docx_por_rodada == 12
-    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 12
+    assert pipe.max_warles_docx_por_rodada == 15
+    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 15
+
+
+def _montar_docx_sequencia_customizada(
+    numeros: list[int],
+    *,
+    indices_com_imagem: set[int] | None = None,
+    usar_cabecalho_paragrafo_2025: bool = False,
+) -> bytes:
+    """Monta .docx sintético com sequência arbitrária de numeração de questões e imagens distintas."""
+    indices_img = indices_com_imagem or set()
+    rels_linhas: list[str] = []
+    media_arquivos: dict[str, bytes] = {}
+    blocos_xml: list[str] = []
+
+    for pos, num_rotulo in enumerate(numeros, start=1):
+        if usar_cabecalho_paragrafo_2025:
+            blocos_xml.append(
+                f"<w:p><w:r><w:t>D19 Questão {num_rotulo:02d} –––––––––––––––––––◊</w:t></w:r></w:p>"
+            )
+        else:
+            blocos_xml.append(
+                f"""
+                <w:tbl>
+                  <w:tr>
+                    <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
+                    <w:tc>
+                      <w:p><w:r><w:t>Questão</w:t></w:r></w:p>
+                      <w:p><w:r><w:t>{num_rotulo:02d}</w:t></w:r></w:p>
+                    </w:tc>
+                  </w:tr>
+                </w:tbl>
+                """
+            )
+
+        blocos_xml.append(
+            f"<w:p><w:r><w:t>Enunciado exclusivo da posicao ordinal {pos} (rotulo {num_rotulo:02d}).</w:t></w:r></w:p>"
+        )
+
+        if pos in indices_img:
+            rid = f"rId{pos}"
+            nome_media = f"image{pos}.png"
+            rels_linhas.append(
+                f'<Relationship Id="{rid}" '
+                f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+                f'Target="media/{nome_media}"/>'
+            )
+            # Gera dimensões e cores distintas por posição para provar ausência de sobrescrita
+            im = Image.new("RGB", (40 + pos * 4, 30 + pos * 2), color=((pos * 37) % 255, 80, 140))
+            b_img = io.BytesIO()
+            im.save(b_img, format="PNG")
+            media_arquivos[f"word/media/{nome_media}"] = b_img.getvalue()
+            blocos_xml.append(
+                f'<w:p><w:r><w:drawing>'
+                f'<a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{rid}"/>'
+                f'</w:drawing></w:r></w:p>'
+            )
+
+        blocos_xml.append(f"<w:p><w:r><w:t>A) Opção A da pos {pos}.</w:t></w:r></w:p>")
+        blocos_xml.append(f"<w:p><w:r><w:t>B) Opção B da pos {pos}.</w:t></w:r></w:p>")
+        blocos_xml.append(f"<w:p><w:r><w:t>C) Opção C da pos {pos}.</w:t></w:r></w:p>")
+        blocos_xml.append(f"<w:p><w:r><w:t>D) Opção D da pos {pos}.</w:t></w:r></w:p>")
+
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(rels_linhas)
+        + "</Relationships>"
+    )
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>"
+        + "".join(blocos_xml)
+        + "</w:body></w:document>"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+        zf.writestr("word/_rels/document.xml.rels", rels_xml.encode("utf-8"))
+        for caminho_m, raw in media_arquivos.items():
+            zf.writestr(caminho_m, raw)
+    return buf.getvalue()
+
+
+def test_numeracao_repetida_q06_gera_pngs_distintos_e_gabarito_q05(tmp_path: Path, caplog) -> None:
+    """Regressão bd4db75eab9a: sequência [1,2,3,4,6,6,7..12] não sobrescreve PNG e pareia gab[05]."""
+    seq = [1, 2, 3, 4, 6, 6, 7, 8, 9, 10, 11, 12]
+    gabaritos = {
+        1: "C", 2: "B", 3: "C", 4: "B", 5: "D", 6: "A",
+        7: "D", 8: "A", 9: "C", 10: "B", 11: "D", 12: "B",
+    }
+    docx_bytes = _montar_docx_sequencia_customizada(seq, indices_com_imagem={5, 6})
+    parser = DocxWarlesParser()
+
+    with caplog.at_level(logging.WARNING, logger="src.docx_parser"):
+        qs = parser.extrair_de_bytes(
+            docx_bytes=docx_bytes,
+            fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/7°Ano-EF/1ªA.D-2026-(7ºAno-Mat-E.F)-(BPWarles).docx",
+            diretorio_recortes=tmp_path,
+            gabarito_mapa=gabaritos,
+            disciplina_padrao="Matemática",
+            ano_padrao="7º ano",
+        )
+
+    assert len(qs) == 12
+    q5, q6 = qs[4], qs[5]
+    # 5ª questão (rotulada 06 no XML) recebe gabarito da 05 ('D') e 6ª questão recebe 'A'
+    assert q5.numero_origem == 5
+    assert q5.gabarito == "D"
+    assert q6.numero_origem == 6
+    assert q6.gabarito == "A"
+    # PNGs distintos em disco e com bytes diferentes (sem sobrescrita!)
+    assert q5.caminho_recorte_png != q6.caminho_recorte_png
+    assert Path(q5.caminho_recorte_png).exists()
+    assert Path(q6.caminho_recorte_png).exists()
+    assert Path(q5.caminho_recorte_png).read_bytes() != Path(q6.caminho_recorte_png).read_bytes()
+    assert any(
+        r.levelno == logging.WARNING and "numeração" in r.message.lower()
+        for r in caplog.records
+    )
+
+
+def test_numeracao_repetida_q04_e_q10_recebe_gabarito_q11(tmp_path: Path, caplog) -> None:
+    """Regressão 2875e473b970: sequência [1,2,3,4,4,6..10,10,12] pareia 11ª questão com gab[11]."""
+    seq = [1, 2, 3, 4, 4, 6, 7, 8, 9, 10, 10, 12]
+    gabaritos = {
+        1: "A", 2: "C", 3: "B", 4: "C", 5: "C", 6: "B",
+        7: "A", 8: "B", 9: "A", 10: "B", 11: "C", 12: "A",
+    }
+    docx_bytes = _montar_docx_sequencia_customizada(
+        seq, indices_com_imagem={10, 11}, usar_cabecalho_paragrafo_2025=True
+    )
+    parser = DocxWarlesParser()
+
+    with caplog.at_level(logging.WARNING, logger="src.docx_parser"):
+        qs = parser.extrair_de_bytes(
+            docx_bytes=docx_bytes,
+            fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/7°Ano-EF/2ªA.D-2026-(7ºAno-Mat-E.F)-(BPWarles).docx",
+            diretorio_recortes=tmp_path,
+            gabarito_mapa=gabaritos,
+            disciplina_padrao="Matemática",
+            ano_padrao="7º ano",
+        )
+
+    assert len(qs) == 12
+    assert qs[9].numero_origem == 10
+    assert qs[9].gabarito == "B"
+    assert qs[10].numero_origem == 11
+    assert qs[10].gabarito == "C"
+    assert qs[9].caminho_recorte_png != qs[10].caminho_recorte_png
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_salto_estritamente_crescente_com_menos_questoes_mantem_num_q_original(tmp_path: Path) -> None:
+    """Se há menos questões que gabaritos e numeração estritamente crescente com salto, preserva num_q."""
+    # Faltam Q03 e Q06; 4 questões presentes para 6 gabaritos
+    seq = [1, 2, 4, 5]
+    gabaritos = {1: "A", 2: "B", 3: "C", 4: "D", 5: "A", 6: "B"}
+    docx_bytes = _montar_docx_sequencia_customizada(seq, indices_com_imagem={3, 4})
+    parser = DocxWarlesParser()
+
+    qs = parser.extrair_de_bytes(
+        docx_bytes=docx_bytes,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/8°Ano-EF/TesteSalto.docx",
+        diretorio_recortes=tmp_path,
+        gabarito_mapa=gabaritos,
+        disciplina_padrao="Matemática",
+        ano_padrao="8º ano",
+    )
+
+    assert len(qs) == 4
+    assert [q.numero_origem for q in qs] == [1, 2, 4, 5]
+    assert [q.gabarito for q in qs] == ["A", "B", "D", "A"]
+
+
+def test_carregamento_lote2_e_gabaritos_utf8_sem_bom() -> None:
+    """Valida config/warles_lote2.json (15 inéditos), config/warles_gabaritos.json (360) e UTF-8 sem BOM."""
+    root = Path(__file__).resolve().parent.parent
+
+    for nome_json in ("warles_lote2.json", "warles_gabaritos.json", "settings.json"):
+        raw = (root / "config" / nome_json).read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"{nome_json} contém BOM UTF-8"
+
+    piloto_urls = {
+        s["url_download"]
+        for s in json.loads((root / "config" / "warles_piloto.json").read_text(encoding="utf-8"))["simulados"]
+    }
+    lote1_urls = {
+        s["url_download"]
+        for s in json.loads((root / "config" / "warles_lote1.json").read_text(encoding="utf-8"))["simulados"]
+    }
+    usados = piloto_urls | lote1_urls
+
+    lote2 = json.loads((root / "config" / "warles_lote2.json").read_text(encoding="utf-8"))["simulados"]
+    assert len(lote2) == 15
+    assert len({s["url_download"] for s in lote2}) == 15
+    assert all(s["url_download"] not in usados for s in lote2)
+    assert all("/Simulado/" in s["url_download"] and "/PorDescritor/" not in s["url_download"] for s in lote2)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote2)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote2)
+    assert any(
+        "2ªA.D-2026-(7ºAno-Port-E.F)" in s["url_download"]
+        for s in lote2
+    )
+
+    gabs_json = json.loads((root / "config" / "warles_gabaritos.json").read_text(encoding="utf-8"))["gabaritos"]
+    assert len(gabs_json) == 30
+    total_gabs = sum(len(v) for v in gabs_json.values())
+    assert total_gabs == 360
+
+    for item in lote2:
+        gab = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab) == 12
+        assert all(v in {"A", "B", "C", "D"} for v in gab.values())
+
 
 
