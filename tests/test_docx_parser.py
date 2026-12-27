@@ -387,3 +387,106 @@ def test_piloto_warles_config_e_deduplicacao_em_duas_execucoes(tmp_path: Path) -
     assert r2.questoes_novas == 0
     assert r2.pdfs_duplicados_c1 == 1
     assert len(questoes_salvas) == 2
+
+
+def test_docx_parser_preserva_sinais_negativos_em_linha_e_inline() -> None:
+    """Regressão: sinais negativos ('-', '–', '−') nunca podem ser consumidos pela regex de alternativas."""
+    from src.docx_parser import _separar_enunciado_e_alternativas_maiusculas
+
+    # 1. Alternativas por linha com formatos mistos
+    res_linha = _separar_enunciado_e_alternativas_maiusculas(
+        [
+            "Qual é a temperatura registrada?",
+            "A) –8 °C.",
+            "B)-2 °C.",
+            "(C) –161.",
+            "D - –72.",
+        ]
+    )
+    assert res_linha is not None
+    _enun, alts = res_linha
+    assert alts["A"] == "–8 °C."
+    assert alts["B"] == "-2 °C."
+    assert alts["C"] == "–161."
+    assert alts["D"] == "–72."
+
+    # 2. Alternativas inline com sinais negativos Unicode e ASCII
+    res_inline = _separar_enunciado_e_alternativas_maiusculas(
+        [
+            "Observe a reta numérica e indique o valor do ponto J:",
+            "A) –8 °C. B) -2 °C. C) 2 °C. D) −8 °C.",
+        ]
+    )
+    assert res_inline is not None
+    _enun2, alts2 = res_inline
+    assert alts2 == {
+        "A": "–8 °C.",
+        "B": "-2 °C.",
+        "C": "2 °C.",
+        "D": "−8 °C.",
+    }
+
+
+def test_docx_parser_recupera_questao_q07_com_alternativas_em_imagem(tmp_path: Path) -> None:
+    """Regressão Q07 (9º Mat): sem texto A–D no XML, mas com 2 imagens + gabarito conhecido."""
+    rels_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId13" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image7.png"/>
+      <Relationship Id="rId14" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image8.png"/>
+    </Relationships>
+    """
+    doc_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:tbl>
+          <w:tr>
+            <w:tc><w:p><w:r><w:t>D</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>Questão</w:t></w:r></w:p><w:p><w:r><w:t>0</w:t></w:r><w:r><w:t>7</w:t></w:r></w:p></w:tc>
+          </w:tr>
+        </w:tbl>
+        <w:p><w:r><w:t>Observe a reta numérica abaixo, que está dividida em partes iguais.</w:t></w:r></w:p>
+        <w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId13"/></w:drawing></w:r></w:p>
+        <w:p><w:r><w:t>O ponto P representa a localização de qual fração nessa reta?</w:t></w:r></w:p>
+        <w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId14"/></w:drawing></w:r></w:p>
+      </w:body>
+    </w:document>
+    """
+
+    def _png(w: int, h: int, cor: tuple[int, int, int]) -> bytes:
+        im = Image.new("RGB", (w, h), color=cor)
+        b = io.BytesIO()
+        im.save(b, format="PNG")
+        return b.getvalue()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", doc_xml.encode("utf-8"))
+        zf.writestr("word/_rels/document.xml.rels", rels_xml.encode("utf-8"))
+        zf.writestr("word/media/image7.png", _png(80, 30, (20, 40, 120)))
+        zf.writestr("word/media/image8.png", _png(80, 40, (120, 40, 20)))
+
+    parser = DocxWarlesParser()
+    qs = parser.extrair_de_bytes(
+        docx_bytes=buf.getvalue(),
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/1ªA.D-2026-(9ºAno-Mat-E.F)-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        gabarito_mapa={7: "D"},
+        disciplina_padrao="Matemática",
+        ano_padrao="9º ano",
+    )
+    assert len(qs) == 1
+    q7 = qs[0]
+    assert q7.numero_origem == 7
+    assert q7.gabarito == "D"
+    assert q7.alternativas == {
+        "A": "(ver imagem)",
+        "B": "(ver imagem)",
+        "C": "(ver imagem)",
+        "D": "(ver imagem)",
+    }
+    assert "alternativas_em_imagem" in q7.observacoes
+    assert q7.tem_imagem is True
+    with Image.open(q7.caminho_recorte_png) as img_comb:
+        assert img_comb.format == "PNG"
+        assert img_comb.height == 30 + 40 + 12
+

@@ -263,3 +263,80 @@ def test_camada3_hash_perceptual_nao_altera_png_original(tmp_path: Path) -> None
         assert verif.mode == "RGB"
         assert verif.size == (640, 400)
 
+
+def test_camada3_aceita_questoes_distintas_com_mesmo_texto_base_e_bloqueia_duplicata_real() -> None:
+    """Regressão 9º LP (Q02/Q03 e Q11/Q12): texto-base compartilhado longo + mesma imagem
+    NÃO deve bloquear questões com comando/alternativas diferentes, mas duplicata real continua bloqueada."""
+    cfg = DedupeConfig(limiar_similaridade_texto=0.93, distancia_hamming_dhash_max=8)
+
+    # 1. Estilo 9º LP Q02 vs Q03: texto-base >1400 chars + mesma imagem (Hamming=0) + mesma assinatura ("Texto 1")
+    texto_base_peanuts = (
+        "Leia os textos abaixo e responda as questões. "
+        + ("A divisão do planeta em diferentes fusos horários acompanha o movimento de rotação da Terra e organiza a rotina das populações em cada continente. " * 11)
+    )
+    assert len(texto_base_peanuts) > 1400
+    d_tirinha, p_tirinha = calcular_hashes_perceptuais(_criar_png_figura("barras_crescentes"))
+
+    q02 = {
+        "id_questao": "Q-LP-02",
+        "enunciado": f"{texto_base_peanuts}\n\nDe acordo com o Texto 1, qual lugar do mundo segue apenas um fuso horário?",
+        "alternativas": ["A) Brasil.", "B) China.", "C) Estados Unidos.", "D) Rússia."],
+        "tem_imagem": True,
+        "dhash_imagem": d_tirinha,
+        "phash_imagem": p_tirinha,
+    }
+    q03 = {
+        "id_questao": "Q-LP-03",
+        "enunciado": f"{texto_base_peanuts}\n\nNo primeiro parágrafo do Texto 1, a palavra destacada refere-se a",
+        "alternativas": ["A) a luz solar.", "B) a rotação.", "C) o planeta.", "D) o continente."],
+        "tem_imagem": True,
+        "dhash_imagem": d_tirinha,
+        "phash_imagem": p_tirinha,
+    }
+    dup_q03, _, _ = verificar_duplicata_questao(q03, [q02], cfg)
+    assert dup_q03 is False
+
+    # 2. Estilo 9º LP Q11 vs Q12: texto-base >1700 chars sem imagem + comando e alternativas curtas diferentes
+    texto_base_sonhos = (
+        "Leia o texto abaixo e responda as questões. "
+        + ("Pesquisadores observaram padrões de atividade cerebral em diferentes espécies durante o sono profundo, levantando hipóteses sobre memória e aprendizado nos animais. " * 11)
+    )
+    assert len(texto_base_sonhos) > 1700
+
+    q11 = {
+        "id_questao": "Q-LP-11",
+        "enunciado": f"{texto_base_sonhos}\n\nO assunto desse texto é",
+        "alternativas": [
+            "A) a possibilidade de animais terem sonhos.",
+            "B) a quantidade de aranhas no laboratório.",
+            "C) o horário em que cães acordam.",
+            "D) o tamanho do cérebro humano.",
+        ],
+    }
+    q12 = {
+        "id_questao": "Q-LP-12",
+        "enunciado": f"{texto_base_sonhos}\n\nO objetivo desse texto é",
+        "alternativas": [
+            "A) divertir o leitor.",
+            "B) fazer uma crítica.",
+            "C) informar o leitor.",
+            "D) vender um produto.",
+        ],
+    }
+    dup_q12, _, _ = verificar_duplicata_questao(q12, [q11], cfg)
+    assert dup_q12 is False
+
+    # 3. Duplicata real (mesmo texto-base + mesmo comando + mesmas alternativas com leve ruído OCR) -> BLOQUEADA!
+    q02_duplicata_real = {
+        "id_questao": "Q-LP-02-DUP",
+        "enunciado": f"{texto_base_peanuts}\n\nDe acordo com o Texto 1, qual lugar do mundo segue apenas um fuso horario?",
+        "alternativas": ["A) Brasil.", "B) Chyna.", "C) Estados Unidos.", "D) Russia."],
+        "tem_imagem": True,
+        "dhash_imagem": d_tirinha,
+        "phash_imagem": p_tirinha,
+    }
+    dup_real, motivo_real, _ = verificar_duplicata_questao(q02_duplicata_real, [q02], cfg)
+    assert dup_real is True
+    assert "camada" in motivo_real
+
+

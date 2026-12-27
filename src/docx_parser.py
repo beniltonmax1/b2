@@ -89,9 +89,17 @@ _PARAGRAFO_QUESTAO_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Alternativas MAIÚSCULAS A), B), C), D), E)
-_ALT_LINHA_RE = re.compile(r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$")
-_ALT_INLINE_RE = re.compile(r"(?:^|\s)\(?([A-E])\)?\s*[\)\.\-–—]\s*")
+# Alternativas MAIÚSCULAS A), B), C), D), E) com separação explícita de delimitadores:
+# - "(A) ..." ou "(A)..." (parênteses sem exigir delimitador extra);
+# - "A) ..." / "A. ..." / "A: ..." (pontuação explícita antes do texto);
+# - "A - ..." (espaço antes e depois do hífen/travessão).
+# Nunca consome sinais negativos ("-", "–", "−") no início do conteúdo (ex.: "A) –8 °C.").
+_ALT_LINHA_RE = re.compile(
+    r"^\s*(?:\(([A-E])\)\s*|([A-E])(?:[\)\.:]\s*|\s+[\-–—]\s+))(.+)$"
+)
+_ALT_INLINE_RE = re.compile(
+    r"(?:^|\s)(?:\(([A-E])\)\s*|([A-E])(?:[\)\.]\s*|\s+[\-–—]\s+))"
+)
 
 # Descritor explícito com número (nunca aceita "D" isolado vazio)
 _DESCRITOR_NUM_RE = re.compile(
@@ -474,13 +482,13 @@ def _separar_enunciado_e_alternativas_maiusculas(
             continue
 
         inline_matches = list(_ALT_INLINE_RE.finditer(limpa))
-        letras_inline = [m.group(1) for m in inline_matches]
+        letras_inline = [m.group(1) or m.group(2) for m in inline_matches]
         if len(inline_matches) >= 2 and letras_inline[0] in {"A", "B", "C", "D"}:
             prefixo = limpa[: inline_matches[0].start()].strip()
             if prefixo and not alternativas:
                 enunciado_linhas.append(prefixo)
             for idx, m in enumerate(inline_matches):
-                letra = m.group(1)
+                letra = m.group(1) or m.group(2)
                 inicio = m.end()
                 fim = inline_matches[idx + 1].start() if idx + 1 < len(inline_matches) else len(limpa)
                 alternativas[letra] = limpa[inicio:fim].strip()
@@ -489,8 +497,8 @@ def _separar_enunciado_e_alternativas_maiusculas(
 
         m_alt = _ALT_LINHA_RE.match(limpa)
         if m_alt:
-            letra = m_alt.group(1)
-            conteudo = m_alt.group(2).strip()
+            letra = m_alt.group(1) or m_alt.group(2)
+            conteudo = m_alt.group(3).strip()
             if letra == "A" or "A" in alternativas:
                 alternativas[letra] = conteudo
                 letra_atual = letra
@@ -792,32 +800,53 @@ class DocxWarlesParser:
         questoes_final: list[QuestaoExtraida] = []
         for qb in questoes_brutas:
             num_q = qb["numero"]
+            gabarito = str(gabaritos.get(num_q, "") or "").strip().upper()
+
+            # Coleta antecipada de imagens (texto-base + questão) para suportar alternativas em imagem
+            rids_finais: list[str] = []
+            tb_txt = ""
+            if num_q in textos_compartilhados:
+                tb_txt, tb_img_rids = textos_compartilhados[num_q]
+                for r in tb_img_rids:
+                    if r not in rids_finais:
+                        rids_finais.append(r)
+            for r in qb["rids"]:
+                if r not in rids_finais:
+                    rids_finais.append(r)
+
+            imgs_raw = [media_por_rid[r] for r in rids_finais if r in media_por_rid]
+
             separado = _separar_enunciado_e_alternativas_maiusculas(
                 qb["linhas"],
                 min_alternativas=self.min_alternativas,
                 max_alternativas=self.max_alternativas,
             )
+            alternativas_em_imagem = False
             if separado is None:
-                continue
-            enunciado_q, alternativas = separado
-
-            # Anexa texto-base compartilhado e eventuais imagens do texto-base
-            rids_finais: list[str] = []
-            if num_q in textos_compartilhados:
-                tb_txt, tb_img_rids = textos_compartilhados[num_q]
-                if tb_txt:
-                    enunciado = f"{tb_txt}\n\n{enunciado_q}"
+                enun_bruto = "\n".join(
+                    ln.strip() for ln in qb["linhas"] if (ln or "").strip()
+                ).strip()
+                # Recupera questão cujas alternativas estão embutidas em imagem (ex.: frações na Q07)
+                # quando há imagem(ns) associada(s), gabarito conhecido e enunciado válido.
+                if imgs_raw and gabarito and len(enun_bruto) >= 8:
+                    enunciado_q = enun_bruto
+                    alternativas = {
+                        "A": "(ver imagem)",
+                        "B": "(ver imagem)",
+                        "C": "(ver imagem)",
+                        "D": "(ver imagem)",
+                    }
+                    alternativas_em_imagem = True
                 else:
-                    enunciado = enunciado_q
-                for r in tb_img_rids:
-                    if r not in rids_finais:
-                        rids_finais.append(r)
+                    continue
+            else:
+                enunciado_q, alternativas = separado
+
+            # Anexa texto-base compartilhado ao enunciado
+            if tb_txt:
+                enunciado = f"{tb_txt}\n\n{enunciado_q}"
             else:
                 enunciado = enunciado_q
-
-            for r in qb["rids"]:
-                if r not in rids_finais:
-                    rids_finais.append(r)
 
             descritor = (
                 qb.get("descritor_cabecalho")
@@ -829,9 +858,7 @@ class DocxWarlesParser:
                 )
                 or descritor_arquivo
             )
-            gabarito = str(gabaritos.get(num_q, "") or "").strip().upper()
 
-            imgs_raw = [media_por_rid[r] for r in rids_finais if r in media_por_rid]
             tem_imagem = bool(imgs_raw)
             caminho_png = ""
             dhash_hex = ""
@@ -859,6 +886,11 @@ class DocxWarlesParser:
                     caminho_png = str(out_path)
 
             hash_can, texto_norm, ass_mat = calcular_hash_canonico(enunciado, alternativas)
+            obs_q = (
+                "origem=warles_docx_piloto | alternativas_em_imagem"
+                if alternativas_em_imagem
+                else "origem=warles_docx_piloto"
+            )
 
             questoes_final.append(
                 QuestaoExtraida(
@@ -888,7 +920,7 @@ class DocxWarlesParser:
                     sha256_pdf_origem=sha_doc,
                     pagina_pdf=1,
                     motivo_recorte=motivo_recorte,
-                    observacoes="origem=warles_docx_piloto",
+                    observacoes=obs_q,
                 )
             )
 

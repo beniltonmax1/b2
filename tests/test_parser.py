@@ -439,3 +439,38 @@ def test_parser_bloqueia_5_ano_e_outras_disciplinas_sem_gerar_png(tmp_path: Path
         fonte_nome="https://portal.educacao.pe.gov.br/simulado-9o-ano-matematica.pdf",
     )
     assert bloq_ana is False
+
+
+def test_parsear_bloco_preserva_sinais_negativos_em_todos_formatos() -> None:
+    """Regressão: parsear_bloco_multipla_escolha preserva '-', '–' e '−' nas alternativas."""
+    bloco_linhas = """
+    Questão 03 Em uma cidade, a diferença de temperatura registrada foi:
+    A) –8 °C.
+    B)-2 °C.
+    (C) –161.
+    D - –72.
+    """
+    res = parsear_bloco_multipla_escolha(bloco_linhas, exigir_marcador_questao=True)
+    assert res is not None
+    _enun, alts, _gab = res
+    assert alts == {
+        "A": "–8 °C.",
+        "B": "-2 °C.",
+        "C": "–161.",
+        "D": "–72.",
+    }
+
+    bloco_inline = """
+    Questão 06 Observe a reta numérica e indique o valor do ponto J:
+    A) –8 °C. B) -2 °C. C) 2 °C. D) −8 °C.
+    """
+    res2 = parsear_bloco_multipla_escolha(bloco_inline, exigir_marcador_questao=True)
+    assert res2 is not None
+    _enun2, alts2, _gab2 = res2
+    assert alts2 == {
+        "A": "–8 °C.",
+        "B": "-2 °C.",
+        "C": "2 °C.",
+        "D": "−8 °C.",
+    }
+

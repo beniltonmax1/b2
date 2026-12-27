@@ -244,22 +244,23 @@ _TERMOS_DISCIPLINAS_ALVO_PDF: tuple[str, ...] = (
     "portuguesa",
 )
 
-# Padrão de alternativa (A), (A), A., a), A -
+# Padrão de alternativa: "(A) ...", "A) ...", "A. ...", "A: ...", "A - ..."
+# Separa explicitamente os delimitadores para NUNCA consumir sinais negativos ("-", "–", "−").
 _ALTERNATIVA_RE = re.compile(
-    r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
+    r"^\s*(?:\(([A-E])\)\s*|([A-E])(?:[\)\.:]\s*|\s+[\-–—]\s+))(.+)$",
     re.IGNORECASE,
 )
 _ALTERNATIVA_MAIUSCULA_RE = re.compile(
-    r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
+    r"^\s*(?:\(([A-E])\)\s*|([A-E])(?:[\)\.:]\s*|\s+[\-–—]\s+))(.+)$",
 )
 
 # Alternativas na mesma linha: "A) 10   B) 20   C) 30   D) 40"
 _ALTERNATIVAS_INLINE_RE = re.compile(
-    r"(?:^|\s)\(?([A-E])\)?\s*[\)\.\-–—]\s*",
+    r"(?:^|\s)(?:\(([A-E])\)\s*|([A-E])(?:[\)\.]\s*|\s+[\-–—]\s+))",
     re.IGNORECASE,
 )
 _ALTERNATIVAS_INLINE_MAIUSCULA_RE = re.compile(
-    r"(?:^|\s)\(?([A-E])\)?\s*[\)\.\-–—]\s*",
+    r"(?:^|\s)(?:\(([A-E])\)\s*|([A-E])(?:[\)\.]\s*|\s+[\-–—]\s+))",
 )
 
 # Descritor explícito (ex.: D15, D03, Descritor 28, MT-9-D18, LP-5-D01)
@@ -942,13 +943,13 @@ def parsear_bloco_multipla_escolha(
 
     for ln in linhas_limpas:
         inline_matches = list(alt_inline_re.finditer(ln))
-        letras_inline = [m.group(1).upper() for m in inline_matches]
+        letras_inline = [(m.group(1) or m.group(2)).upper() for m in inline_matches]
         if len(inline_matches) >= 2 and letras_inline[0] in {"A", "B", "C", "D"}:
             prefixo = ln[: inline_matches[0].start()].strip()
             if prefixo and not alternativas:
                 enunciado_linhas.append(prefixo)
             for idx, m in enumerate(inline_matches):
-                letra = m.group(1).upper()
+                letra = (m.group(1) or m.group(2)).upper()
                 inicio = m.end()
                 fim = inline_matches[idx + 1].start() if idx + 1 < len(inline_matches) else len(ln)
                 alternativas[letra] = ln[inicio:fim].strip()
@@ -957,8 +958,8 @@ def parsear_bloco_multipla_escolha(
 
         m_alt = alt_re.match(ln)
         if m_alt:
-            letra = m_alt.group(1).upper()
-            conteudo = m_alt.group(2).strip()
+            letra = (m_alt.group(1) or m_alt.group(2)).upper()
+            conteudo = m_alt.group(3).strip()
             if letra == "A" or "A" in alternativas:
                 alternativas[letra] = conteudo
                 letra_atual = letra

@@ -121,8 +121,10 @@ _DESCRIPTOR_TAG_PATTERNS = [
     re.compile(r"^\s*d0?\d{1,2}\s*[-–—:]\s*", re.IGNORECASE),
 ]
 
-# Prefixo de alternativa: A), (A), a., A -, etc.
-_OPTION_PREFIX = re.compile(r"^\s*\(?[a-eA-E]\s*[\)\.\-:]\s*")
+# Prefixo de alternativa: "(A) ", "A) ", "a. ", "A - " (nunca consome sinal negativo inicial)
+_OPTION_PREFIX = re.compile(
+    r"^\s*(?:\([a-eA-E]\)\s*|[a-eA-E](?:[\)\.:]\s*|\s+[\-–—]\s+))"
+)
 
 # Tokens matemáticos relevantes (números + operadores/sinais/raízes)
 _MATH_TOKEN_RE = re.compile(
@@ -427,6 +429,52 @@ def imagens_equivalentes(
     return dist_d <= config.distancia_hamming_dhash_max or dist_p <= config.distancia_hamming_phash_max
 
 
+def _separar_enunciado_e_alternativas_norm(texto_norm: str) -> tuple[str, str]:
+    """Separa enunciado normalizado e alternativas normalizadas produzidos por montar_texto_canonico_questao."""
+    if " || " in texto_norm:
+        enun, alts = texto_norm.split(" || ", 1)
+        return enun.strip(), alts.strip()
+    return texto_norm.strip(), ""
+
+
+def _tamanho_prefixo_comum(a: str, b: str) -> int:
+    limite = min(len(a), len(b))
+    i = 0
+    while i < limite and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def _questoes_divergem_em_alternativas_ou_comando(
+    texto_norm_a: str,
+    texto_norm_b: str,
+    limiar_divergencia: float = 0.75,
+) -> bool:
+    """Evita falso positivo da Camada 3 quando duas questões compartilham um texto-base longo.
+
+    Retorna True se:
+    - As alternativas (alt_a..alt_d) diferem claramente (`similaridade < limiar_divergencia`); OU
+    - Há prefixo longo compartilhado (>= 120 chars, típico de texto-base em LP) e o comando final
+      após esse prefixo difere claramente (`similaridade < limiar_divergencia`).
+    """
+    enun_a, alts_a = _separar_enunciado_e_alternativas_norm(texto_norm_a)
+    enun_b, alts_b = _separar_enunciado_e_alternativas_norm(texto_norm_b)
+
+    if alts_a and alts_b:
+        if similaridade_texto(alts_a, alts_b) < limiar_divergencia:
+            return True
+
+    prefixo_len = _tamanho_prefixo_comum(enun_a, enun_b)
+    if prefixo_len >= 120:
+        suf_a = enun_a[prefixo_len:].strip()
+        suf_b = enun_b[prefixo_len:].strip()
+        if len(suf_a) >= 12 and len(suf_b) >= 12:
+            if similaridade_texto(suf_a, suf_b) < limiar_divergencia:
+                return True
+
+    return False
+
+
 def verificar_duplicata_questao(
     candidata: dict[str, Any],
     existentes: Iterable[dict[str, Any]],
@@ -474,6 +522,10 @@ def verificar_duplicata_questao(
 
                 sim = similaridade_texto(cand["texto_normalizado"], exist["texto_normalizado"])
                 if sim >= cfg.limiar_similaridade_texto:
+                    if _questoes_divergem_em_alternativas_ou_comando(
+                        cand["texto_normalizado"], exist["texto_normalizado"]
+                    ):
+                        continue
                     return True, f"camada3_fuzzy_texto({sim:.3f})_e_figura_igual", ref
                 continue
 
@@ -493,6 +545,10 @@ def verificar_duplicata_questao(
         ):
             sim = similaridade_texto(cand["texto_normalizado"], exist["texto_normalizado"])
             if sim >= cfg.limiar_similaridade_texto:
+                if _questoes_divergem_em_alternativas_ou_comando(
+                    cand["texto_normalizado"], exist["texto_normalizado"]
+                ):
+                    continue
                 return True, f"camada3_fuzzy_texto({sim:.3f})", ref
 
     return False, "unica", None
