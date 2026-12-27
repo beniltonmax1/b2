@@ -182,7 +182,7 @@ class MonitorPipeline:
         parser: PDFQuestionParser | None = None,
         session: requests.Session | None = None,
         regenerador_callback: Any | None = None,
-        warles_piloto_path: Path | str | None = DEFAULT_WARLES_PILOTO_PATH,
+        warles_piloto_path: Path | str | None = None,
         warles_gabaritos_path: Path | str | None = DEFAULT_WARLES_GABARITOS_PATH,
         docx_parser: DocxWarlesParser | None = None,
         warles_piloto_ativo: bool | None = None,
@@ -207,15 +207,30 @@ class MonitorPipeline:
         max_piloto_cfg = int(
             desc_cfg.get(
                 "max_warles_docx_por_rodada",
-                self.settings.get("max_warles_docx_por_rodada", 3),
+                self.settings.get("max_warles_docx_por_rodada", 12),
             )
         )
-        # Limite estrito de segurança do piloto: no máximo 3 arquivos .docx por rodada
-        self.max_warles_docx_por_rodada = min(3, max(0, max_piloto_cfg))
+        # Respeita max_warles_docx_por_rodada configurado (com teto de segurança de 25 por rodada)
+        self.max_warles_docx_por_rodada = min(25, max(0, max_piloto_cfg))
 
+        # Prioriza warles_piloto_path explícito (testes/override), depois warles_lote_arquivo
+        # de config/settings.json e por fim warles_piloto_path/DEFAULT_WARLES_PILOTO_PATH.
         self.warles_piloto_cfg: dict[str, Any] = {}
-        if warles_piloto_path:
-            piloto_p = Path(warles_piloto_path)
+        caminho_lote: Path | str | None = warles_piloto_path
+        if caminho_lote is None:
+            lote_cfg = (
+                desc_cfg.get("warles_lote_arquivo")
+                or self.settings.get("warles_lote_arquivo")
+                or desc_cfg.get("warles_piloto_path")
+                or self.settings.get("warles_piloto_path")
+            )
+            if lote_cfg:
+                cand_lote = Path(lote_cfg)
+                caminho_lote = cand_lote if cand_lote.is_absolute() else (ROOT_DIR / cand_lote)
+            else:
+                caminho_lote = DEFAULT_WARLES_PILOTO_PATH
+        if caminho_lote:
+            piloto_p = Path(caminho_lote)
             if piloto_p.exists():
                 self.warles_piloto_cfg = carregar_json(piloto_p)
         self.warles_gabaritos_path = warles_gabaritos_path

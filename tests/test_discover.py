@@ -21,6 +21,7 @@ from src.discover import (
     eh_outra_disciplina_bloqueada,
     eh_outro_exame_irrelevante,
     eh_url_inep_bloqueada,
+    eh_url_redirect_google,
     extrair_sitemaps_de_robots,
 )
 
@@ -467,3 +468,44 @@ def test_bloqueia_anos_iniciais_e_outras_disciplinas_mantendo_6a9_mat_lp() -> No
     matriz = carregar_json(root / "config" / "matriz_descritores.json")["descritores"]
     assert len(matriz) > 0
     assert all(not str(d.get("etapa", "")).startswith(("1", "2", "3", "4", "5")) for d in matriz)
+
+
+def test_bloqueia_manual_aplicador_pgm_e_redirect_google() -> None:
+    whitelist = [".gov.br", ".edu.br", "caeddigital.net"]
+    bloqueados = ["scribd.com"]
+
+    # 1. Manual do Aplicador com faixa mista 5-9EF / 3-4EM bloqueado
+    url_manual = "https://portal.educacao.go.gov.br/wp-content/uploads/2020/03/SAEB2019_Manual_Aplicador_5-9EF_3-4EM_VF.pdf"
+    st_manual, _ = classificar_status_descoberta(
+        url_manual, True, whitelist, bloqueados, titulo="SAEB2019_Manual_Aplicador_5-9EF_3-4EM_VF"
+    )
+    assert st_manual == "Bloqueada"
+
+    # 2. Concurso / PGM / Procuradoria bloqueados
+    url_pgm = "https://portal.educacao.pe.gov.br/see-divulga-gabarito-definitivo-e-resultado-preliminar-das-provas-objetivas-do-pgm-2026/"
+    st_pgm, _ = classificar_status_descoberta(
+        url_pgm, False, whitelist, bloqueados, titulo="SEE divulga gabarito do PGM 2026"
+    )
+    assert st_pgm == "Bloqueada"
+
+    st_proc, _ = classificar_status_descoberta(
+        "https://portal.educacao.pe.gov.br/concurso-procuradoria.pdf",
+        True,
+        whitelist,
+        bloqueados,
+        titulo="Concurso Procuradoria",
+    )
+    assert st_proc == "Bloqueada"
+
+    # 3. Redirect www.google.com/url e título de painel genérico ignorados
+    url_redir = "https://www.google.com/url?q=https%3A%2F%2Fdados.educacao.mg.gov.br&sa=D&sntz=1"
+    assert eh_url_redirect_google(url_redir) is True
+    assert eh_link_navegacao_ou_generico(url_redir, "Painel de Resultados Simulados-Saeb") is True
+    st_redir, _ = classificar_status_descoberta(
+        url_redir, False, whitelist, bloqueados, titulo="Painel de Resultados Simulados-Saeb"
+    )
+    assert st_redir == "Bloqueada"
+    assert eh_link_navegacao_ou_generico(
+        "https://dados.educacao.mg.gov.br/saeb", "Painel de Resultados Simulados-Saeb"
+    ) is True
+

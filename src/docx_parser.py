@@ -394,17 +394,40 @@ def _extrair_descritor_explicito(
     ano_etapa: str = "",
     matriz: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Extrai código de descritor apenas quando há código numérico explícito (ignora 'D' vazio)."""
+    """Extrai código de descritor apenas quando há código numérico explícito (ignora 'D' vazio).
+
+    Quando a matriz de descritores é fornecida, resolve códigos curtos (ex.: D01..D37 em
+    arquivos `PorDescritor/`) para o código oficial exato da matriz (ex.: `MT-9-D01`, `LP-9-D01`),
+    mantendo vazio quando a etapa (ex.: 6º–8º ano) ou o código não existir na matriz.
+    """
     m = _DESCRITOR_NUM_RE.search(texto or "")
     if not m:
         return ""
+    if m.group(1):
+        return m.group(1).upper()
     if m.group(3):
         return m.group(3).upper()
+
+    curto = f"D{int(m.group(2))}"
+    if matriz is not None:
+        etapa_norm = (ano_etapa or "").strip().lower()
+        disc_norm = (disciplina or "").strip().lower()
+        for item in matriz:
+            if str(item.get("codigo_curto", "")).strip().upper() != curto:
+                continue
+            if disc_norm and str(item.get("disciplina", "")).strip().lower() != disc_norm:
+                continue
+            if etapa_norm and str(item.get("etapa", "")).strip().lower() != etapa_norm:
+                continue
+            return str(item.get("codigo", "")).strip().upper()
+        # Etapa (ex.: 6º–8º ano) ou descritor sem correspondência na matriz -> manter vazio
+        return ""
+
     return extrair_descritor_texto(
         m.group(0),
         disciplina=disciplina,
         ano_etapa=ano_etapa,
-        matriz=matriz,
+        matriz=None,
     )
 
 

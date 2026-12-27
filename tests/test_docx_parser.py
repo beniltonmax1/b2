@@ -490,3 +490,73 @@ def test_docx_parser_recupera_questao_q07_com_alternativas_em_imagem(tmp_path: P
         assert img_comb.format == "PNG"
         assert img_comb.height == 30 + 40 + 12
 
+
+def test_descritor_por_descritor_e_lote1_gabaritos_sem_bom_e_grau_ordinal(tmp_path: Path) -> None:
+    """Valida mapeamento de descritor de PorDescritor/ contra a matriz, Lote 1 e JSONs sem BOM."""
+    root = Path(__file__).resolve().parent.parent
+
+    # 1. JSONs em UTF-8 SEM BOM
+    for nome_json in ("warles_lote1.json", "warles_gabaritos.json", "settings.json"):
+        raw_bytes = (root / "config" / nome_json).read_bytes()
+        assert not raw_bytes.startswith(b"\xef\xbb\xbf"), f"{nome_json} contém BOM UTF-8"
+
+    # 2. Lote 1 tem 12 entradas inéditas (sem sobrepor as 3 do piloto) e todos têm 12 gabaritos
+    piloto_urls = {
+        s["url_download"]
+        for s in json.loads((root / "config" / "warles_piloto.json").read_text(encoding="utf-8"))["simulados"]
+    }
+    lote1 = json.loads((root / "config" / "warles_lote1.json").read_text(encoding="utf-8"))["simulados"]
+    assert len(lote1) == 12
+    assert all(s["url_download"] not in piloto_urls for s in lote1)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote1)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote1)
+
+    for item in lote1:
+        gab = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab) == 12
+        # Também deve casar trocando ° por º (normalização resiliente de grau/ordinal)
+        url_trocada = item["url_download"].replace("°", "º") if "°" in item["url_download"] else item["url_download"].replace("º", "°")
+        gab_trocado = carregar_gabarito_local_warles(url_trocada, DEFAULT_WARLES_GABARITOS_PATH)
+        assert gab_trocado == gab
+
+    # 3. Extração de descritor a partir do nome de arquivo PorDescritor/ (9º ano mapeia para matriz; 8º fica vazio)
+    docx_bytes = _montar_docx_warles_sintetico(descritor_celula_q1="D", descritor_celula_q2="D")
+    parser = DocxWarlesParser()
+
+    qs_mat9 = parser.extrair_de_bytes(
+        docx_bytes=docx_bytes,
+        fonte_principal="https://blogdoprofwarles.com/PorDescritor/Mat/9ºAno-EF/D1-(9ºANO-Mat)-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        disciplina_padrao="Matemática",
+        ano_padrao="9º ano",
+    )
+    assert len(qs_mat9) == 2
+    assert all(q.descritor == "MT-9-D01" for q in qs_mat9)
+
+    qs_lp9 = parser.extrair_de_bytes(
+        docx_bytes=docx_bytes,
+        fonte_principal="https://blogdoprofwarles.com/PorDescritor/Port/9ºAno-EF/D12-Port-9ºAno-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        disciplina_padrao="Língua Portuguesa",
+        ano_padrao="9º ano",
+    )
+    assert len(qs_lp9) == 2
+    assert all(q.descritor == "LP-9-D12" for q in qs_lp9)
+
+    # 8º ano sem entrada correspondente na matriz -> descritor permanece vazio (não inventa MT-9-D01)
+    qs_mat8 = parser.extrair_de_bytes(
+        docx_bytes=docx_bytes,
+        fonte_principal="https://blogdoprofwarles.com/PorDescritor/Mat/8ºAno-EF/D1-(8ºANO-Mat)-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        disciplina_padrao="Matemática",
+        ano_padrao="8º ano",
+    )
+    assert len(qs_mat8) == 2
+    assert all(q.descritor == "" for q in qs_mat8)
+
+    # 4. MonitorPipeline carrega warles_lote1.json automaticamente com limite 12
+    pipe = MonitorPipeline(client=MagicMock(), discoverer=MagicMock())
+    assert pipe.max_warles_docx_por_rodada == 12
+    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 12
+
+

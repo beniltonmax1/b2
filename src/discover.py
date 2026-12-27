@@ -98,6 +98,9 @@ DEFAULT_TERMOS_ADMINISTRATIVOS: tuple[str, ...] = (
     "adjudicacao",
     "credenciamento",
     "processo seletivo",
+    "manual_aplicador",
+    "manual do aplicador",
+    "procuradoria",
 )
 
 DEFAULT_TERMOS_OUTROS_EXAMES: tuple[str, ...] = (
@@ -118,6 +121,8 @@ DEFAULT_TERMOS_OUTROS_EXAMES: tuple[str, ...] = (
     "censo da educacao superior",
     "concurso público",
     "concurso publico",
+    "concurso",
+    "pgm",
 )
 
 DEFAULT_TERMOS_ENSINO_MEDIO: tuple[str, ...] = (
@@ -150,6 +155,8 @@ DEFAULT_TERMOS_ENSINO_MEDIO: tuple[str, ...] = (
     "e.m.",
     "médio/em",
     "medio/em",
+    "3-4em",
+    "3-4_em",
 )
 
 DEFAULT_TERMOS_ENSINO_SUPERIOR: tuple[str, ...] = (
@@ -212,6 +219,8 @@ DEFAULT_TERMOS_ANOS_INICIAIS: tuple[str, ...] = (
     "ana",
     "ef1",
     "anos iniciais",
+    "5-9ef",
+    "5-9_ef",
     "avaliação nacional da alfabetização",
     "avaliacao nacional da alfabetizacao",
 )
@@ -283,6 +292,8 @@ DEFAULT_TERMOS_NAVEGACAO: tuple[str, ...] = (
     "política de privacidade",
     "politica de privacidade",
     "termos de uso",
+    "painel de resultados",
+    "painel de monitoramento",
     "gov.br",
 )
 
@@ -547,6 +558,14 @@ def eh_etapa_ou_exame_bloqueado(
     return False, ""
 
 
+def eh_url_redirect_google(url: str) -> bool:
+    """Detecta links de redirecionamento do Google (ex.: https://www.google.com/url?q=...)."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower().strip()
+    path = (parsed.path or "").lower().strip()
+    return host in ("google.com", "www.google.com") and (path == "/url" or path.startswith("/url/"))
+
+
 def eh_link_navegacao_ou_generico(
     url: str,
     titulo: str = "",
@@ -555,7 +574,10 @@ def eh_link_navegacao_ou_generico(
     caminhos_nav: list[str] | tuple[str, ...] | None = None,
     pagina_origem: str = "",
 ) -> bool:
-    """Detecta âncoras de menu/navegação, auto-links e páginas institucionais sem caderno/simulado."""
+    """Detecta âncoras de menu/navegação, redirects do Google, auto-links e páginas genéricas."""
+    if eh_url_redirect_google(url):
+        return True
+
     url_limpa = (url or "").strip().split("#")[0].rstrip("/")
     origem_limpa = (pagina_origem or "").strip().split("#")[0].rstrip("/")
     if origem_limpa and url_limpa == origem_limpa:
@@ -663,6 +685,8 @@ def classificar_status_descoberta(
     """
     if dominio_bloqueado(url, bloqueados):
         return "Bloqueada", "Domínio em lista de bloqueio (paywall/login/anti-bot)."
+    if eh_url_redirect_google(url):
+        return "Bloqueada", "Link de redirecionamento do Google (google.com/url) ignorado."
     if eh_link_administrativo(url, titulo, termos_administrativos):
         return "Bloqueada", "Documento administrativo/licitatório rejeitado pelo filtro negativo."
     bloqueado_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(url, titulo)

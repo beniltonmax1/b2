@@ -11,7 +11,8 @@
   "descoberta": {
     "respeitar_robots_txt": true,
     "warles_docx_piloto_ativo": true,
-    "max_warles_docx_por_rodada": 3,
+    "max_warles_docx_por_rodada": 12,
+    "warles_lote_arquivo": "config/warles_lote1.json",
     "warles_piloto_path": "config/warles_piloto.json",
     "warles_gabaritos_path": "config/warles_gabaritos.json",
     "ssl_fallback_hosts_leitura": [
@@ -106,6 +107,9 @@
       "adjudicacao",
       "credenciamento",
       "processo seletivo",
+      "manual_aplicador",
+      "manual do aplicador",
+      "procuradoria",
       "portaria nº",
       "portaria n°",
       "resolução nº",
@@ -128,7 +132,9 @@
       "censo da educação superior",
       "censo da educacao superior",
       "concurso público",
-      "concurso publico"
+      "concurso publico",
+      "concurso",
+      "pgm"
     ],
     "termos_negativos_ensino_medio": [
       "ensino médio",
@@ -159,7 +165,9 @@
       "saepe ensino medio",
       "e.m.",
       "médio/em",
-      "medio/em"
+      "medio/em",
+      "3-4em",
+      "3-4_em"
     ],
     "termos_negativos_ensino_superior": [
       "ensino superior",
@@ -220,6 +228,8 @@
       "ana",
       "ef1",
       "anos iniciais",
+      "5-9ef",
+      "5-9_ef",
       "avaliação nacional da alfabetização",
       "avaliacao nacional da alfabetizacao"
     ],
@@ -279,6 +289,8 @@
       "política de privacidade",
       "politica de privacidade",
       "termos de uso",
+      "painel de resultados",
+      "painel de monitoramento",
       "gov.br"
     ],
     "caminhos_navegacao_irrelevantes": [
