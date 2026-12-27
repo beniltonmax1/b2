@@ -12,7 +12,7 @@
     "respeitar_robots_txt": true,
     "warles_docx_piloto_ativo": true,
     "max_warles_docx_por_rodada": 15,
-    "warles_lote_arquivo": "config/warles_lote2.json",
+    "warles_lote_arquivo": "config/warles_lote3.json",
     "warles_piloto_path": "config/warles_piloto.json",
     "warles_gabaritos_path": "config/warles_gabaritos.json",
     "ssl_fallback_hosts_leitura": [

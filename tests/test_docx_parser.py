@@ -766,14 +766,31 @@ def test_carregamento_lote2_e_gabaritos_utf8_sem_bom() -> None:
     )
 
     gabs_json = json.loads((root / "config" / "warles_gabaritos.json").read_text(encoding="utf-8"))["gabaritos"]
-    assert len(gabs_json) == 30
+    assert len(gabs_json) >= 45
     total_gabs = sum(len(v) for v in gabs_json.values())
-    assert total_gabs == 360
+    assert total_gabs >= 540
 
     for item in lote2:
         gab = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
         assert len(gab) == 12
         assert all(v in {"A", "B", "C", "D"} for v in gab.values())
+
+    # Valida também Lote 3 (15 simulados inéditos sem sobrepor piloto/Lote 1/Lote 2, UTF-8 sem BOM)
+    raw_lote3 = (root / "config" / "warles_lote3.json").read_bytes()
+    assert not raw_lote3.startswith(b"\xef\xbb\xbf"), "warles_lote3.json contém BOM UTF-8"
+    lote2_urls = {s["url_download"] for s in lote2}
+    usados_ate_l2 = usados | lote2_urls
+    lote3 = json.loads(raw_lote3.decode("utf-8"))["simulados"]
+    assert len(lote3) == 15
+    assert len({s["url_download"] for s in lote3}) == 15
+    assert all(s["url_download"] not in usados_ate_l2 for s in lote3)
+    assert all("/Simulado/" in s["url_download"] and "/PorDescritor/" not in s["url_download"] for s in lote3)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote3)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote3)
+    for item in lote3:
+        gab3 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab3) == 12
+        assert all(v in {"A", "B", "C", "D"} for v in gab3.values())
 
 
 
