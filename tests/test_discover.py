@@ -14,9 +14,11 @@ from src.discover import (
     classificar_status_descoberta,
     dominio_bloqueado,
     dominio_em_whitelist,
+    eh_anos_iniciais,
     eh_ensino_medio_ou_superior,
     eh_link_administrativo,
     eh_link_navegacao_ou_generico,
+    eh_outra_disciplina_bloqueada,
     eh_outro_exame_irrelevante,
     eh_url_inep_bloqueada,
     extrair_sitemaps_de_robots,
@@ -43,15 +45,15 @@ def test_whitelist_e_bloqueio_paywall() -> None:
     assert dominio_em_whitelist("https://www.gov.br/inep/prova.pdf", whitelist) is True
     assert dominio_em_whitelist("https://avaliacaoemonitoramentopernambuco.caeddigital.net/x.pdf", whitelist) is True
 
-    # PDF direto em domínio oficial -> Aprovada automaticamente
+    # PDF direto em domínio oficial (6º ao 9º ano) -> Aprovada automaticamente
     st, _ = classificar_status_descoberta(
-        "https://www.gov.br/inep/saeb-5ano.pdf", True, whitelist, bloqueados
+        "https://www.gov.br/inep/saeb-9ano.pdf", True, whitelist, bloqueados
     )
     assert st == "Aprovada"
 
     # Página HTML em domínio oficial -> Aguardando Aprovação
     st_html, _ = classificar_status_descoberta(
-        "https://www.gov.br/inep/saeb-5ano", False, whitelist, bloqueados
+        "https://www.gov.br/inep/saeb-9ano", False, whitelist, bloqueados
     )
     assert st_html == "Aguardando Aprovação"
 
@@ -108,8 +110,8 @@ def test_cms_wordpress_api_e_fallback_sem_search_secret(monkeypatch) -> None:
 
     wp_json = [
         {
-            "title": {"rendered": "Caderno SAEB 5º Ano Língua Portuguesa"},
-            "source_url": "https://portal.educacao.go.gov.br/wp-content/uploads/saeb-5ano-lp.pdf",
+            "title": {"rendered": "Caderno SAEB 8º Ano Língua Portuguesa"},
+            "source_url": "https://portal.educacao.go.gov.br/wp-content/uploads/saeb-8ano-lp.pdf",
             "mime_type": "application/pdf",
         }
     ]
@@ -129,7 +131,7 @@ def test_cms_wordpress_api_e_fallback_sem_search_secret(monkeypatch) -> None:
     assert len(links) == 1
     assert links[0].status == "Aprovada"
     assert links[0].disciplina_sugerida == "Língua Portuguesa"
-    assert links[0].ano_sugerido == "5º ano"
+    assert links[0].ano_sugerido == "8º ano"
 
 
 def test_robots_txt_extrai_sitemaps_e_respeita_escopo_subportal() -> None:
@@ -258,18 +260,19 @@ def test_novas_fontes_config_e_links_drive_e_blogger() -> None:
     assert warles_url in seed_por_base
     assert "rss" in seed_por_base[warles_url]["estrategias"]
 
-    # Links externos do Google Drive na página de MG -> Aguardando Aprovação com motivo claro
+    # Links externos do Google Drive na página de MG -> 5º ano é bloqueado; 8º/9º entram em Aguardando Aprovação
     html_mg = """
     <html><body>
-      <a href="https://drive.google.com/file/d/abc123/view?usp=sharing">5º ano LP</a>
+      <a href="https://drive.google.com/file/d/bloq5/view?usp=sharing">5º ano LP</a>
+      <a href="https://drive.google.com/file/d/abc123/view?usp=sharing">8º ano LP</a>
       <a href="https://drive.google.com/file/d/def456/view?usp=sharing">9º ano MT</a>
     </body></html>
     """
     rss_warles = """<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel><title>Blog do Prof. Warles</title>
       <item>
-        <title>Simulado SAEB 5º ano Matemática</title>
-        <link>https://profwarles.blogspot.com/2016/03/5-ano-matematica-simulados.html</link>
+        <title>Simulado SAEB 9º ano Matemática</title>
+        <link>https://profwarles.blogspot.com/2016/03/9-ano-matematica-simulados.html</link>
         <description>Simulados preparatórios para o SAEB.</description>
       </item>
     </channel></rss>
@@ -293,7 +296,7 @@ def test_novas_fontes_config_e_links_drive_e_blogger() -> None:
     assert all(item.status == "Aguardando Aprovação" for item in links_mg)
     assert all("Google Drive/Docs" in item.motivo_status for item in links_mg)
     assert {item.disciplina_sugerida for item in links_mg} == {"Língua Portuguesa", "Matemática"}
-    assert {item.ano_sugerido for item in links_mg} == {"5º ano", "9º ano"}
+    assert {item.ano_sugerido for item in links_mg} == {"8º ano", "9º ano"}
 
     links_warles = disc.descobrir_por_rss(
         "https://profwarles.blogspot.com/feeds/posts/default?alt=rss&q=saeb&max-results=25",
@@ -302,7 +305,7 @@ def test_novas_fontes_config_e_links_drive_e_blogger() -> None:
     assert len(links_warles) == 1
     assert links_warles[0].status == "Aguardando Aprovação"
     assert links_warles[0].disciplina_sugerida == "Matemática"
-    assert links_warles[0].ano_sugerido == "5º ano"
+    assert links_warles[0].ano_sugerido == "9º ano"
 
 
 def test_filtro_negativo_rejeita_edital_licitacao_outros_exames_e_menus() -> None:
@@ -421,3 +424,46 @@ def test_bloqueia_ensino_medio_superior_e_noticias_inep_preservando_fundamental(
     seed_inep = next(d for d in seeds if "gov.br/inep" in d.get("base_url", ""))
     assert seed_inep["sitemaps"] == []
     assert "sitemap" not in seed_inep["estrategias"]
+
+
+def test_bloqueia_anos_iniciais_e_outras_disciplinas_mantendo_6a9_mat_lp() -> None:
+    whitelist = [".gov.br", ".edu.br", "caeddigital.net"]
+    bloqueados = ["scribd.com"]
+
+    # 1. Bloqueio explícito de 1º ao 5º ano / ANA / EF1 / Anos Iniciais
+    casos_ai = [
+        ("https://portal.educacao.pe.gov.br/simulado-5-ano-mat.pdf", "Simulado SAEB 5º ano"),
+        ("https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/prova.docx", "5ºano EF"),
+        ("https://portal.educacao.go.gov.br/saeb-5o-ano.pdf", "Anos Iniciais EF1"),
+        ("https://portal.educacao.pe.gov.br/avaliacao-3-ano-ana.pdf", "ANA 3º ano"),
+        ("https://portal.educacao.pe.gov.br/caderno-4ano.pdf", "4º ano Matemática"),
+    ]
+    for url, titulo in casos_ai:
+        assert eh_anos_iniciais(url, titulo) is True
+        st, _ = classificar_status_descoberta(url, True, whitelist, bloqueados, titulo=titulo)
+        assert st == "Bloqueada"
+
+    # 2. Bloqueio explícito de outras disciplinas fora de Matemática e Língua Portuguesa
+    casos_disc = [
+        ("https://portal.educacao.pe.gov.br/simulado-ciencias-9ano.pdf", "Simulado de Ciências 9º ano"),
+        ("https://portal.educacao.pe.gov.br/simulado-historia-8ano.pdf", "Avaliação de História 8º ano"),
+        ("https://portal.educacao.pe.gov.br/simulado-geografia-7ano.pdf", "Caderno de Geografia 7º ano"),
+        ("https://portal.educacao.pe.gov.br/simulado-ingles-9ano.pdf", "Inglês 9º ano"),
+        ("https://portal.educacao.pe.gov.br/biologia-quimica-fisica.pdf", "Física e Química"),
+    ]
+    for url, titulo in casos_disc:
+        assert eh_outra_disciplina_bloqueada(url, titulo) is True
+        st, _ = classificar_status_descoberta(url, True, whitelist, bloqueados, titulo=titulo)
+        assert st == "Bloqueada"
+
+    # 3. 6º ao 9º ano Matemática e Língua Portuguesa continuam aceitos
+    for ano in ("6", "7", "8", "9"):
+        u = f"https://portal.educacao.pe.gov.br/simulado-saepe-{ano}ano-matematica.pdf"
+        st, _ = classificar_status_descoberta(u, True, whitelist, bloqueados, titulo=f"Simulado {ano}º ano Matemática")
+        assert st == "Aprovada"
+
+    # 4. Matriz de descritores não contém mais descritores de 1º ao 5º ano
+    root = Path(__file__).resolve().parent.parent
+    matriz = carregar_json(root / "config" / "matriz_descritores.json")["descritores"]
+    assert len(matriz) > 0
+    assert all(not str(d.get("etapa", "")).startswith(("1", "2", "3", "4", "5")) for d in matriz)

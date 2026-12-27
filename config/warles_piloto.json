@@ -1,15 +1,6 @@
 {
-  "descricao": "Lista enxuta do piloto de importação de simulados .docx do Blog do Prof. Warles (Ensino Fundamental 5º ao 9º ano) com gabarito pareado via HTML.",
+  "descricao": "Lista enxuta do piloto de importação de simulados .docx do Blog do Prof. Warles (APENAS 6º ao 9º ano - Matemática e Língua Portuguesa) com gabaritos pré-extraídos em config/warles_gabaritos.json.",
   "simulados": [
-    {
-      "titulo": "1ª P.D - 2026 (5º Ano - Língua Portuguesa)",
-      "url_post": "https://profwarles.blogspot.com/2016/03/5-ano-lingua-portuguesa-simulados.html",
-      "url_download": "https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx",
-      "disciplina": "Língua Portuguesa",
-      "ano_etapa": "5º ano",
-      "sistema": "SAEB",
-      "ativo": true
-    },
     {
       "titulo": "1ª A.D - 2026 (8º Ano - Matemática)",
       "url_post": "https://profwarles.blogspot.com/2016/09/8-ano-matematica-simulados.html",
@@ -24,6 +15,15 @@
       "url_post": "https://profwarles.blogspot.com/2012/07/simulados-preparatorio-para-prova.html",
       "url_download": "https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/1ªA.D-2026-(9ºAno-Mat-E.F)-(BPWarles).docx",
       "disciplina": "Matemática",
+      "ano_etapa": "9º ano",
+      "sistema": "SAEB",
+      "ativo": true
+    },
+    {
+      "titulo": "1ª A.D - 2026 (9º Ano - Língua Portuguesa)",
+      "url_post": "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+      "url_download": "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªA.D-2026-(9ºAno-Port-E.F)-(BPWarles).docx",
+      "disciplina": "Língua Portuguesa",
       "ano_etapa": "9º ano",
       "sistema": "SAEB",
       "ativo": true

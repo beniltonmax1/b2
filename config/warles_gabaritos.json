@@ -1,0 +1,47 @@
+{
+    "descricao":  "Gabaritos pré-extraídos dos simulados .docx do piloto Prof. Warles (6º ao 9º ano - Matemática e Língua Portuguesa) para evitar HTTP 429 do Blogger no GitHub Actions.",
+    "gabaritos":  {
+                      "https://blogdoprofwarles.com/Simulado/Mat/8°Ano-EF/1ªA.D-2026-(8ºAno-Mat-E.F)-(BPWarles).docx":  {
+                                                                                                                            "01":  "B",
+                                                                                                                            "02":  "A",
+                                                                                                                            "03":  "D",
+                                                                                                                            "04":  "B",
+                                                                                                                            "05":  "C",
+                                                                                                                            "06":  "B",
+                                                                                                                            "07":  "D",
+                                                                                                                            "08":  "A",
+                                                                                                                            "09":  "C",
+                                                                                                                            "10":  "C",
+                                                                                                                            "11":  "A",
+                                                                                                                            "12":  "C"
+                                                                                                                        },
+                      "https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/1ªA.D-2026-(9ºAno-Mat-E.F)-(BPWarles).docx":  {
+                                                                                                                            "01":  "C",
+                                                                                                                            "02":  "A",
+                                                                                                                            "03":  "B",
+                                                                                                                            "04":  "C",
+                                                                                                                            "05":  "B",
+                                                                                                                            "06":  "D",
+                                                                                                                            "07":  "D",
+                                                                                                                            "08":  "C",
+                                                                                                                            "09":  "D",
+                                                                                                                            "10":  "C",
+                                                                                                                            "11":  "B",
+                                                                                                                            "12":  "B"
+                                                                                                                        },
+                      "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªA.D-2026-(9ºAno-Port-E.F)-(BPWarles).docx":  {
+                                                                                                                              "01":  "C",
+                                                                                                                              "02":  "B",
+                                                                                                                              "03":  "D",
+                                                                                                                              "04":  "B",
+                                                                                                                              "05":  "C",
+                                                                                                                              "06":  "C",
+                                                                                                                              "07":  "D",
+                                                                                                                              "08":  "A",
+                                                                                                                              "09":  "C",
+                                                                                                                              "10":  "D",
+                                                                                                                              "11":  "A",
+                                                                                                                              "12":  "C"
+                                                                                                                          }
+                  }
+}

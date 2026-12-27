@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import requests
 from PIL import Image
 
 from src.docx_parser import (
+    DEFAULT_WARLES_GABARITOS_PATH,
     DocxWarlesParser,
+    carregar_gabarito_local_warles,
     extrair_gabarito_html_warles,
     extrair_numeros_questoes_compartilhadas,
+    obter_gabarito_warles,
 )
 from src.monitor import MonitorPipeline
 
@@ -117,11 +122,11 @@ def test_docx_parser_extrai_questoes_texto_base_inline_e_converte_jpeg_para_png(
     parser = DocxWarlesParser()
     questoes = parser.extrair_de_bytes(
         docx_bytes=docx_bytes,
-        fonte_principal="https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx",
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªA.D-2026-(9ºAno-Port-E.F)-(BPWarles).docx",
         diretorio_recortes=tmp_path,
         gabarito_mapa={1: "C", 2: "B"},
         disciplina_padrao="Língua Portuguesa",
-        ano_padrao="5º ano",
+        ano_padrao="9º ano",
     )
 
     assert len(questoes) == 2
@@ -223,29 +228,90 @@ def test_docx_parser_rejeita_ensino_medio_e_edital_sem_gerar_png(tmp_path: Path)
     assert q_edital == []
     assert list(tmp_path.glob("*.png")) == []
 
+    # 4. 5º ano (Anos Iniciais) e outras disciplinas (Ciências/História/Geografia) bloqueados
+    q_5ano = parser.extrair_de_bytes(
+        docx_bytes=docx_valido,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx",
+        diretorio_recortes=tmp_path,
+        ano_padrao="5º ano",
+        disciplina_padrao="Língua Portuguesa",
+    )
+    assert q_5ano == []
+
+    q_ciencias = parser.extrair_de_bytes(
+        docx_bytes=docx_valido,
+        fonte_principal="https://blogdoprofwarles.com/Simulado/Ciencias/9ºAno-EF/simulado-ciencias.docx",
+        diretorio_recortes=tmp_path,
+        ano_padrao="9º ano",
+        disciplina_padrao="Ciências",
+    )
+    assert q_ciencias == []
+    assert list(tmp_path.glob("*.png")) == []
+
+
+def test_gabarito_local_json_sem_blogger_e_fallback_resiliente_em_http_429(caplog) -> None:
+    url_9ano_lp = "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªA.D-2026-(9ºAno-Port-E.F)-(BPWarles).docx"
+
+    # 1. Carrega direto de config/warles_gabaritos.json sem chamar HTTP ao Blogger
+    http_mock = MagicMock()
+    gab_local = obter_gabarito_warles(
+        url_download=url_9ano_lp,
+        url_post="https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html",
+        gabaritos_path=DEFAULT_WARLES_GABARITOS_PATH,
+        http_get=http_mock,
+    )
+    assert len(gab_local) == 12
+    assert gab_local[1] == "C"
+    assert http_mock.call_count == 0
+
+    # Confirma que os 3 simulados de warles_piloto.json possuem gabarito no JSON local
+    root = Path(__file__).resolve().parent.parent
+    piloto = json.loads((root / "config" / "warles_piloto.json").read_text(encoding="utf-8"))["simulados"]
+    for item in piloto:
+        g = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(g) == 12
+
+    # 2. URL fora do JSON local com Blogger retornando HTTP 429 -> registra warning e retorna {} sem abortar
+    resp_429 = MagicMock()
+    resp_429.status_code = 429
+
+    def _erro_429(_url):
+        raise requests.exceptions.HTTPError("429 Client Error: Too Many Requests", response=resp_429)
+
+    with caplog.at_level(logging.WARNING, logger="src.docx_parser"):
+        gab_fallback = obter_gabarito_warles(
+            url_download="https://blogdoprofwarles.com/Simulado/Mat/7ºAno-EF/OutroSimulado.docx",
+            url_post="https://profwarles.blogspot.com/2016/09/7-ano-matematica-simulados.html",
+            gabaritos_path=DEFAULT_WARLES_GABARITOS_PATH,
+            http_get=_erro_429,
+        )
+    assert gab_fallback == {}
+    assert any("429" in r.message and r.levelno == logging.WARNING for r in caplog.records)
+
 
 def test_piloto_warles_config_e_deduplicacao_em_duas_execucoes(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parent.parent
     piloto_cfg = json.loads((root / "config" / "warles_piloto.json").read_text(encoding="utf-8"))
     simulados = piloto_cfg["simulados"]
     assert len(simulados) == 3
-    assert {s["ano_etapa"] for s in simulados} == {"5º ano", "8º ano", "9º ano"}
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in simulados)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in simulados)
 
-    # Cria piloto temporário com 1 entrada para testar deduplicação entre 2 rodadas consecutivas
+    # Testa 2 rodadas consecutivas com gabarito vindo de config/warles_gabaritos.json (sem Blogger)
     docx_bytes = _montar_docx_warles_sintetico()
-    url_dl = "https://blogdoprofwarles.com/Simulado/Port/5ºAno-EF/1ªP.D-2026-(5ºAno-Port-E.F)-(BPWarles).docx"
-    url_post = "https://profwarles.blogspot.com/2016/03/5-ano-lingua-portuguesa-simulados.html"
+    url_dl = "https://blogdoprofwarles.com/Simulado/Port/9ºAno-EF/1ªA.D-2026-(9ºAno-Port-E.F)-(BPWarles).docx"
+    url_post = "https://profwarles.blogspot.com/2013/08/simulados-preparatorio-para-saebprova.html"
     piloto_tmp = tmp_path / "warles_piloto_tmp.json"
     piloto_tmp.write_text(
         json.dumps(
             {
                 "simulados": [
                     {
-                        "titulo": "1ª P.D - 2026 (5º Ano - Língua Portuguesa)",
+                        "titulo": "1ª A.D - 2026 (9º Ano - Língua Portuguesa)",
                         "url_post": url_post,
                         "url_download": url_dl,
                         "disciplina": "Língua Portuguesa",
-                        "ano_etapa": "5º ano",
+                        "ano_etapa": "9º ano",
                         "sistema": "SAEB",
                         "ativo": True,
                     }
@@ -256,23 +322,15 @@ def test_piloto_warles_config_e_deduplicacao_em_duas_execucoes(tmp_path: Path) -
         encoding="utf-8",
     )
 
-    html_post = f"""
-    <table><tr>
-      <td><a href="{url_dl}">Download</a></td>
-      <td><a class="gabari">Gabarito<span class="tooltiptext">(01): C  (02): B</span></a></td>
-    </tr></table>
-    """
+    urls_chamadas: list[str] = []
 
     def _fake_get(url, **kwargs):
+        urls_chamadas.append(url)
         resp = MagicMock()
         resp.status_code = 200
         resp.raise_for_status.return_value = None
-        if url.endswith(".docx") or "blogdoprofwarles.com" in url:
-            resp.iter_content.return_value = [docx_bytes]
-            resp.content = docx_bytes
-        else:
-            resp.text = html_post
-            resp.content = html_post.encode("utf-8")
+        resp.iter_content.return_value = [docx_bytes]
+        resp.content = docx_bytes
         return resp
 
     session = MagicMock()
@@ -310,15 +368,16 @@ def test_piloto_warles_config_e_deduplicacao_em_duas_execucoes(tmp_path: Path) -
         discoverer=mock_discoverer,
         session=session,
         warles_piloto_path=piloto_tmp,
+        warles_gabaritos_path=DEFAULT_WARLES_GABARITOS_PATH,
         warles_piloto_ativo=True,
     )
 
-    # Rodada 1: importa as 2 questões com gabarito e status Pendente Revisão
+    # Rodada 1: importa as 2 questões usando gabarito do JSON local (0 chamadas ao Blogger!)
     r1 = pipeline.executar(origem="manual", dry_run=False)
     assert r1.erros == 0
     assert r1.questoes_novas == 2
     assert r1.pdfs_duplicados_c1 == 0
-    assert len(questoes_salvas) == 2
+    assert not any("profwarles.blogspot.com" in u for u in urls_chamadas)
     assert {q["gabarito"] for q in questoes_salvas} == {"C", "B"}
     assert all(q["status_revisao"] == "Pendente Revisão" for q in questoes_salvas)
 

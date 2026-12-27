@@ -50,6 +50,7 @@ from src.discover import eh_etapa_ou_exame_bloqueado, eh_link_administrativo
 from src.parser import (
     DEFAULT_MATRIZ_PATH,
     DEFAULT_SETTINGS_PATH,
+    ROOT_DIR,
     QuestaoExtraida,
     detectar_documento_administrativo,
     detectar_etapa_bloqueada,
@@ -57,6 +58,8 @@ from src.parser import (
 )
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_WARLES_GABARITOS_PATH = ROOT_DIR / "config" / "warles_gabaritos.json"
 
 _NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -211,6 +214,95 @@ def extrair_gabarito_html_warles(html_post: str, url_download: str) -> dict[int,
         return {}
 
     return extrair_gabarito_de_texto_tooltip(tooltip.get_text(" ", strip=True))
+
+
+def carregar_gabarito_local_warles(
+    url_download: str,
+    gabaritos_path: Path | str | None = DEFAULT_WARLES_GABARITOS_PATH,
+) -> dict[int, str]:
+    """Consulta `config/warles_gabaritos.json` pela URL exata (ou nome normalizado) do .docx."""
+    if not url_download or not gabaritos_path:
+        return {}
+    path = Path(gabaritos_path)
+    if not path.exists():
+        return {}
+    try:
+        dados = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Falha ao ler %s: %s", path, exc)
+        return {}
+
+    mapa_gabs = dados.get("gabaritos", dados) if isinstance(dados, dict) else {}
+    if not isinstance(mapa_gabs, dict):
+        return {}
+
+    alvo_raw = url_download.strip()
+    encontrado = mapa_gabs.get(alvo_raw)
+    if encontrado is None:
+        alvo_norm = _norm_comparacao(alvo_raw)
+        alvo_nome = _norm_comparacao(Path(unquote(urlparse(alvo_raw).path)).name)
+        for chave, val in mapa_gabs.items():
+            if not isinstance(chave, str):
+                continue
+            ch_norm = _norm_comparacao(chave)
+            ch_nome = _norm_comparacao(Path(unquote(urlparse(chave).path)).name)
+            if ch_norm == alvo_norm or (alvo_nome and ch_nome == alvo_nome):
+                encontrado = val
+                break
+
+    if not isinstance(encontrado, dict):
+        return {}
+
+    resultado: dict[int, str] = {}
+    for k, v in encontrado.items():
+        try:
+            num = int(str(k).strip())
+        except ValueError:
+            continue
+        letra = str(v or "").strip().upper()
+        if 1 <= num <= 200 and letra in {"A", "B", "C", "D", "E"}:
+            resultado[num] = letra
+    return resultado
+
+
+def obter_gabarito_warles(
+    url_download: str,
+    url_post: str = "",
+    *,
+    gabaritos_path: Path | str | None = DEFAULT_WARLES_GABARITOS_PATH,
+    http_get: Any | None = None,
+    html_cache: dict[str, str] | None = None,
+) -> dict[int, str]:
+    """Obtém gabarito priorizando `config/warles_gabaritos.json` e com fallback resiliente a HTTP 429.
+
+    1) Consulta primeiro `config/warles_gabaritos.json` (evita requisições ao Blogger no CI/Actions);
+    2) Se não estiver no arquivo local e `url_post` + `http_get` forem fornecidos, tenta ler o HTML;
+    3) Se o Blogger retornar HTTP 429 ou qualquer erro, registra aviso e devolve `{}` para permitir
+       a importação do `.docx` com gabarito em branco para revisão manual (sem abortar a coleta).
+    """
+    local = carregar_gabarito_local_warles(url_download, gabaritos_path=gabaritos_path)
+    if local:
+        return local
+
+    if not url_post or http_get is None:
+        return {}
+
+    try:
+        if html_cache is not None and url_post in html_cache:
+            html_post = html_cache[url_post]
+        else:
+            html_post = str(http_get(url_post) or "")
+            if html_cache is not None:
+                html_cache[url_post] = html_post
+        return extrair_gabarito_html_warles(html_post, url_download)
+    except Exception as exc:
+        logger.warning(
+            "Falha ao consultar gabarito no Blogger (%s) — seguindo importação do DOCX com "
+            "gabarito em branco para revisão manual: %s",
+            url_post,
+            exc,
+        )
+        return {}
 
 
 def _extrair_texto_paragrafo_xml(p_elem: ET.Element) -> str:
@@ -449,6 +541,10 @@ class DocxWarlesParser:
         self.termos_administrativos = list(self.desc_cfg.get("termos_negativos_administrativos", []))
         self.termos_ensino_medio = list(self.desc_cfg.get("termos_negativos_ensino_medio", []))
         self.termos_ensino_superior = list(self.desc_cfg.get("termos_negativos_ensino_superior", []))
+        self.termos_anos_iniciais = list(self.desc_cfg.get("termos_negativos_anos_iniciais", []))
+        self.termos_outras_disciplinas = list(
+            self.desc_cfg.get("termos_negativos_outras_disciplinas", [])
+        )
 
         self.matriz: list[dict[str, Any]] = []
         if Path(matriz_path).exists():
@@ -493,18 +589,20 @@ class DocxWarlesParser:
             logger.warning("Arquivo não é um .docx ZIP/OOXML válido: %s", fonte_principal)
             return []
 
-        # 1. Filtros negativos na URL/título antes de abrir o ZIP
+        # 1. Filtros negativos na URL/título/etapa/disciplina antes de abrir o ZIP
         if eh_link_administrativo(fonte_principal, titulo_post, self.termos_administrativos):
             logger.warning("DOCX rejeitado pelo filtro administrativo (URL/título): %s", fonte_principal)
             return []
         bloq_url, motivo_url = eh_etapa_ou_exame_bloqueado(
             fonte_principal,
-            titulo=f"{titulo_post} {tags}".strip(),
+            titulo=f"{titulo_post} {tags} {ano_padrao} {disciplina_padrao}".strip(),
             termos_em=self.termos_ensino_medio,
             termos_es=self.termos_ensino_superior,
+            termos_anos_iniciais=self.termos_anos_iniciais,
+            termos_outras_disc=self.termos_outras_disciplinas,
         )
         if bloq_url:
-            logger.warning("DOCX rejeitado pelo filtro de etapa/exame (%s): %s", motivo_url, fonte_principal)
+            logger.warning("DOCX rejeitado pelo filtro de etapa/disciplina (%s): %s", motivo_url, fonte_principal)
             return []
 
         sha_doc = sha256_bytes(docx_bytes)
@@ -543,9 +641,11 @@ class DocxWarlesParser:
 
         eh_etapa, cat_etapa, termos_etapa = detectar_etapa_bloqueada(
             texto_completo,
-            fonte_nome=f"{fonte_principal} {titulo_post}",
+            fonte_nome=f"{fonte_principal} {titulo_post} {ano_padrao} {disciplina_padrao}",
             termos_em=self.termos_ensino_medio,
             termos_es=self.termos_ensino_superior,
+            termos_anos_iniciais=self.termos_anos_iniciais,
+            termos_outras_disciplinas=self.termos_outras_disciplinas,
         )
         if eh_etapa:
             logger.warning(

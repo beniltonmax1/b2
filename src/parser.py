@@ -204,6 +204,46 @@ _TERMOS_ETAPA_INEQUIVOCOS_PDF: tuple[str, ...] = (
     "enamed",
 )
 
+# Termos de anos iniciais (1º ao 5º ano / EF1 / ANA) fora do foco exclusivo (6º ao 9º ano)
+_TERMOS_ANOS_INICIAIS_PDF: tuple[str, ...] = (
+    "1o ano",
+    "1ano",
+    "2o ano",
+    "2ano",
+    "3o ano",
+    "3ano",
+    "4o ano",
+    "4ano",
+    "5o ano",
+    "5ano",
+    "ef1",
+    "anos iniciais",
+    "avaliacao nacional da alfabetizacao",
+)
+
+# Outras disciplinas explícitas fora de Matemática e Língua Portuguesa
+_TERMOS_OUTRAS_DISCIPLINAS_PDF: tuple[str, ...] = (
+    "ciencias",
+    "historia",
+    "geografia",
+    "ingles",
+    "arte",
+    "educacao fisica",
+    "ensino religioso",
+    "fisica",
+    "quimica",
+    "biologia",
+    "filosofia",
+    "sociologia",
+)
+
+_TERMOS_DISCIPLINAS_ALVO_PDF: tuple[str, ...] = (
+    "matematica",
+    "lingua portuguesa",
+    "portugues",
+    "portuguesa",
+)
+
 # Padrão de alternativa (A), (A), A., a), A -
 _ALTERNATIVA_RE = re.compile(
     r"^\s*\(?([A-E])\)?\s*[\)\.\-–—:]\s*(.+)$",
@@ -575,10 +615,13 @@ def detectar_etapa_bloqueada(
     fonte_nome: str = "",
     termos_em: list[str] | tuple[str, ...] | None = None,
     termos_es: list[str] | tuple[str, ...] | None = None,
+    termos_anos_iniciais: list[str] | tuple[str, ...] | None = None,
+    termos_outras_disciplinas: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[bool, str, list[str]]:
-    """Detecta PDFs de Ensino Médio, Ensino Superior ou ENEM/ENAMED antes da extração/PNG.
+    """Detecta PDFs/DOCXs fora do foco exclusivo (6º ao 9º ano — Matemática e Língua Portuguesa).
 
-    Preserva arquivos válidos do Ensino Fundamental (5º ao 9º ano).
+    Bloqueia Ensino Médio, Ensino Superior, ENEM/ENAMED, 1º ao 5º ano (anos iniciais/EF1/ANA)
+    e outras disciplinas explícitas antes da extração/geração de PNG.
     Retorna `(eh_bloqueado, categoria, termos_detectados)`.
     """
     lista_em = list(_TERMOS_ENSINO_MEDIO_PDF)
@@ -593,6 +636,24 @@ def detectar_etapa_bloqueada(
         if tn and tn not in lista_es:
             lista_es.append(tn)
 
+    lista_ai_fonte = list(_TERMOS_ANOS_INICIAIS_PDF) + ["ana"]
+    lista_ai_texto = list(_TERMOS_ANOS_INICIAIS_PDF)
+    for t in termos_anos_iniciais or ():
+        tn = _normalizar_sem_acento(t)
+        if not tn:
+            continue
+        if tn not in lista_ai_fonte:
+            lista_ai_fonte.append(tn)
+        # Evita bloquear nome próprio "Ana" no corpo de questões (bloqueia "ana" apenas em fonte ou sigla maiúscula)
+        if tn != "ana" and tn not in lista_ai_texto:
+            lista_ai_texto.append(tn)
+
+    lista_od = list(_TERMOS_OUTRAS_DISCIPLINAS_PDF)
+    for t in termos_outras_disciplinas or ():
+        tn = _normalizar_sem_acento(t)
+        if tn and tn not in lista_od:
+            lista_od.append(tn)
+
     # 1. Verifica URL/nome do arquivo da fonte
     fonte_norm = _normalizar_sem_acento(fonte_nome)
     if fonte_norm:
@@ -602,12 +663,18 @@ def detectar_etapa_bloqueada(
         achados_em_f = [t for t in lista_em if _contem_termo_palavra(fonte_norm, t)]
         if achados_em_f:
             return True, "ensino_medio", [f"fonte:{t}" for t in achados_em_f]
+        achados_ai_f = [t for t in lista_ai_fonte if _contem_termo_palavra(fonte_norm, t)]
+        if achados_ai_f:
+            return True, "anos_iniciais", [f"fonte:{t}" for t in achados_ai_f]
+        achados_od_f = [t for t in lista_od if _contem_termo_palavra(fonte_norm, t)]
+        if achados_od_f and not any(_contem_termo_palavra(fonte_norm, d) for d in _TERMOS_DISCIPLINAS_ALVO_PDF):
+            return True, "outra_disciplina", [f"fonte:{t}" for t in achados_od_f]
 
     texto_norm = _normalizar_sem_acento(texto_completo)
     if not texto_norm:
         return False, "", []
 
-    # 2. Verifica capa/cabeçalho do documento (primeiros 2.500 chars)
+    # 2. Verifica capa/cabeçalho do documento (primeiros 2.500 chars para EM/ES; 1.200 para 1º-5º; 600 para outras disciplinas)
     cabecalho_norm = texto_norm[:2500]
     achados_es_cab = [t for t in lista_es if _contem_termo_palavra(cabecalho_norm, t)]
     if achados_es_cab:
@@ -616,7 +683,21 @@ def detectar_etapa_bloqueada(
     if achados_em_cab:
         return True, "ensino_medio", achados_em_cab
 
-    # 3. Verifica termos inequívocos no corpo completo
+    cab_ai_norm = texto_norm[:1200]
+    achados_ai_cab = [t for t in lista_ai_texto if _contem_termo_palavra(cab_ai_norm, t)]
+    if not achados_ai_cab and re.search(r"\bANA\b", (texto_completo or "")[:600]):
+        achados_ai_cab = ["ANA"]
+    if achados_ai_cab:
+        return True, "anos_iniciais", achados_ai_cab
+
+    cab_od_norm = texto_norm[:600]
+    achados_od_cab = [t for t in lista_od if _contem_termo_palavra(cab_od_norm, t)]
+    if achados_od_cab and not any(
+        _contem_termo_palavra(f"{fonte_norm} {cab_od_norm}", d) for d in _TERMOS_DISCIPLINAS_ALVO_PDF
+    ):
+        return True, "outra_disciplina", achados_od_cab
+
+    # 3. Verifica termos inequívocos de EM/ES no corpo completo
     achados_ineq = [
         t for t in _TERMOS_ETAPA_INEQUIVOCOS_PDF if _contem_termo_palavra(texto_norm, t)
     ]
@@ -795,7 +876,7 @@ def inferir_contexto_documento(
     if ano_padrao:
         ano = ano_padrao
     else:
-        m_ano = re.search(r"\b([5-9])\s*[º°o]?\s*ano\b", blob)
+        m_ano = re.search(r"\b([6-9])\s*[º°o]?\s*ano\b", blob)
         ano = f"{m_ano.group(1)}º ano" if m_ano else ""
 
     return sistema, disciplina, ano
@@ -958,6 +1039,12 @@ class PDFQuestionParser:
         self.termos_ensino_superior = list(
             self.settings.get("descoberta", {}).get("termos_negativos_ensino_superior", [])
         )
+        self.termos_anos_iniciais = list(
+            self.settings.get("descoberta", {}).get("termos_negativos_anos_iniciais", [])
+        )
+        self.termos_outras_disciplinas = list(
+            self.settings.get("descoberta", {}).get("termos_negativos_outras_disciplinas", [])
+        )
 
         self.matriz: list[dict[str, Any]] = []
         if Path(matriz_path).exists():
@@ -1010,6 +1097,8 @@ class PDFQuestionParser:
                 fonte_nome=fonte_principal,
                 termos_em=self.termos_ensino_medio,
                 termos_es=self.termos_ensino_superior,
+                termos_anos_iniciais=self.termos_anos_iniciais,
+                termos_outras_disciplinas=self.termos_outras_disciplinas,
             )
             if eh_etapa_bloq:
                 logger.warning(

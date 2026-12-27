@@ -40,9 +40,10 @@ from src.discover import (
     eh_link_administrativo,
 )
 from src.docx_parser import (
+    DEFAULT_WARLES_GABARITOS_PATH,
     DocxWarlesParser,
-    extrair_gabarito_html_warles,
     normalizar_url_download,
+    obter_gabarito_warles,
 )
 from src.parser import PDFQuestionParser
 from src.sheets_client import AppsScriptClient
@@ -182,6 +183,7 @@ class MonitorPipeline:
         session: requests.Session | None = None,
         regenerador_callback: Any | None = None,
         warles_piloto_path: Path | str | None = DEFAULT_WARLES_PILOTO_PATH,
+        warles_gabaritos_path: Path | str | None = DEFAULT_WARLES_GABARITOS_PATH,
         docx_parser: DocxWarlesParser | None = None,
         warles_piloto_ativo: bool | None = None,
     ) -> None:
@@ -216,6 +218,7 @@ class MonitorPipeline:
             piloto_p = Path(warles_piloto_path)
             if piloto_p.exists():
                 self.warles_piloto_cfg = carregar_json(piloto_p)
+        self.warles_gabaritos_path = warles_gabaritos_path
 
         self.session = session or requests.Session()
         self.session.headers.update(
@@ -550,15 +553,19 @@ class MonitorPipeline:
                     url_dl = str(entrada.get("url_download", "") or "").strip()
                     url_post = str(entrada.get("url_post", "") or "").strip()
                     titulo_sim = str(entrada.get("titulo", "") or "").strip()
+                    disc_sim = str(entrada.get("disciplina", "") or "").strip()
+                    ano_sim = str(entrada.get("ano_etapa", "") or "").strip()
                     if not url_dl:
                         continue
                     if eh_link_administrativo(url_dl, titulo_sim):
                         logger.info("[Piloto Warles] Ignorando link administrativo: %s", url_dl)
                         continue
-                    bloq_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(url_dl, titulo_sim)
+                    bloq_etapa, motivo_etapa = eh_etapa_ou_exame_bloqueado(
+                        url_dl, f"{titulo_sim} {ano_sim} {disc_sim}".strip()
+                    )
                     if bloq_etapa:
                         logger.info(
-                            "[Piloto Warles] Ignorando etapa/exame fora do EF 5º-9º (%s): %s",
+                            "[Piloto Warles] Ignorando etapa/disciplina fora de 6º-9º Mat/LP (%s): %s",
                             motivo_etapa,
                             url_dl,
                         )
@@ -577,13 +584,13 @@ class MonitorPipeline:
                             )
                             continue
 
-                        gabarito_mapa: dict[int, str] = {}
-                        if url_post:
-                            if url_post not in html_cache:
-                                html_cache[url_post] = self._baixar_html_http(url_post)
-                            gabarito_mapa = extrair_gabarito_html_warles(
-                                html_cache[url_post], url_dl
-                            )
+                        gabarito_mapa = obter_gabarito_warles(
+                            url_download=url_dl,
+                            url_post=url_post,
+                            gabaritos_path=self.warles_gabaritos_path,
+                            http_get=self._baixar_html_http,
+                            html_cache=html_cache,
+                        )
 
                         self._processar_docx_warles_bytes(
                             docx_bytes=docx_bytes,
@@ -595,8 +602,8 @@ class MonitorPipeline:
                             recortes_dir=recortes_dir,
                             gabarito_mapa=gabarito_mapa,
                             sistema_padrao=str(entrada.get("sistema", "SAEB") or "SAEB"),
-                            disciplina_padrao=str(entrada.get("disciplina", "") or ""),
-                            ano_padrao=str(entrada.get("ano_etapa", "") or ""),
+                            disciplina_padrao=disc_sim,
+                            ano_padrao=ano_sim,
                             titulo_post=titulo_sim,
                         )
                     except Exception as exc:

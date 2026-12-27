@@ -8,7 +8,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
     },
@@ -19,7 +19,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEPE",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
     },
@@ -30,7 +30,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEPE",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "6º ano", "7º ano", "8º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
     },
@@ -41,7 +41,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
     },
@@ -52,7 +52,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": true
     },
@@ -63,7 +63,7 @@
       "tipo": "pagina_indice",
       "sistema": "SAEB",
       "disciplinas": ["Matemática", "Língua Portuguesa"],
-      "anos": ["5º ano", "6º ano", "7º ano", "8º ano", "9º ano"],
+      "anos": ["6º ano", "7º ano", "8º ano", "9º ano"],
       "ativa": true,
       "aprovacao_automatica": false
     }

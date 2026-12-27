@@ -387,3 +387,55 @@ def test_parser_bloqueia_ensino_medio_e_superior_sem_gerar_png(tmp_path: Path) -
         fonte_nome="https://portal.educacao.pe.gov.br/simulado-saeb-9o-ano-matematica.pdf",
     )
     assert bloq_ef is False
+
+
+def test_parser_bloqueia_5_ano_e_outras_disciplinas_sem_gerar_png(tmp_path: Path) -> None:
+    """Regressão: PDFs de 1º–5º ano e de Ciências/História/Geografia são bloqueados sem gerar PNG."""
+    def _pdf_com_titulo(cabecalho: str) -> bytes:
+        doc = fitz.open()
+        p = doc.new_page(width=595, height=842)
+        p.insert_text((50, 45), cabecalho, fontsize=12)
+        p.insert_text((50, 85), "Questão 01 Observe a figura e responda:", fontsize=11)
+        shape = p.new_shape()
+        shape.draw_rect(fitz.Rect(80, 110, 240, 200))
+        shape.finish(color=(0.1, 0.2, 0.5), fill=(0.9, 0.9, 1.0), width=1.5)
+        shape.commit()
+        p.insert_text((50, 230), "A) Opção 1", fontsize=11)
+        p.insert_text((50, 250), "B) Opção 2", fontsize=11)
+        p.insert_text((50, 270), "C) Opção 3", fontsize=11)
+        p.insert_text((50, 290), "D) Opção 4", fontsize=11)
+        raw = doc.tobytes()
+        doc.close()
+        return raw
+
+    parser = PDFQuestionParser()
+
+    # 5º ano bloqueado
+    q_5ano = parser.extrair_de_bytes(
+        pdf_bytes=_pdf_com_titulo("SIMULADO SAEB - 5º ANO - MATEMÁTICA"),
+        fonte_principal="https://portal.educacao.pe.gov.br/saeb-5ano-mat.pdf",
+        diretorio_recortes=tmp_path,
+    )
+    assert q_5ano == []
+    assert list(tmp_path.glob("*.png")) == []
+
+    # Outras disciplinas (Ciências, História, Geografia) bloqueadas
+    for cab, slug in (
+        ("AVALIAÇÃO DE CIÊNCIAS - 9º ANO", "ciencias-9ano.pdf"),
+        ("SIMULADO DE HISTÓRIA - 8º ANO", "historia-8ano.pdf"),
+        ("CADERNO DE GEOGRAFIA - 7º ANO", "geografia-7ano.pdf"),
+    ):
+        q_disc = parser.extrair_de_bytes(
+            pdf_bytes=_pdf_com_titulo(cab),
+            fonte_principal=f"https://portal.educacao.pe.gov.br/{slug}",
+            diretorio_recortes=tmp_path,
+        )
+        assert q_disc == []
+        assert list(tmp_path.glob("*.png")) == []
+
+    # Nome próprio "Ana" em questão real de 9º ano Matemática NÃO pode acionar bloqueio de "ANA"
+    bloq_ana, _, _ = detectar_etapa_bloqueada(
+        "SIMULADO SAEB - 9º ANO - MATEMÁTICA\nQuestão 01 Ana comprou 3 cadernos por R$ 15,00 cada.",
+        fonte_nome="https://portal.educacao.pe.gov.br/simulado-9o-ano-matematica.pdf",
+    )
+    assert bloq_ana is False

@@ -173,6 +173,79 @@ DEFAULT_TERMOS_ENSINO_SUPERIOR: tuple[str, ...] = (
     "ies",
 )
 
+DEFAULT_TERMOS_ANOS_INICIAIS: tuple[str, ...] = (
+    "1º ano",
+    "1o ano",
+    "1° ano",
+    "1ºano",
+    "1°ano",
+    "1-ano",
+    "1ano",
+    "2º ano",
+    "2o ano",
+    "2° ano",
+    "2ºano",
+    "2°ano",
+    "2-ano",
+    "2ano",
+    "3º ano",
+    "3o ano",
+    "3° ano",
+    "3ºano",
+    "3°ano",
+    "3-ano",
+    "3ano",
+    "4º ano",
+    "4o ano",
+    "4° ano",
+    "4ºano",
+    "4°ano",
+    "4-ano",
+    "4ano",
+    "5º ano",
+    "5o ano",
+    "5° ano",
+    "5ºano",
+    "5°ano",
+    "5-ano",
+    "5ano",
+    "ana",
+    "ef1",
+    "anos iniciais",
+    "avaliação nacional da alfabetização",
+    "avaliacao nacional da alfabetizacao",
+)
+
+DEFAULT_TERMOS_OUTRAS_DISCIPLINAS: tuple[str, ...] = (
+    "ciências",
+    "ciencias",
+    "história",
+    "historia",
+    "geografia",
+    "inglês",
+    "ingles",
+    "arte",
+    "educação física",
+    "educacao fisica",
+    "ensino religioso",
+    "física",
+    "fisica",
+    "química",
+    "quimica",
+    "biologia",
+    "filosofia",
+    "sociologia",
+)
+
+_TERMOS_DISCIPLINAS_PERMITIDAS: tuple[str, ...] = (
+    "matematica",
+    "lingua portuguesa",
+    "portugues",
+    "portuguesa",
+    "lp",
+    "mt",
+)
+
 DEFAULT_CAMINHOS_BLOQUEADOS_INEP: tuple[str, ...] = (
     "/noticias",
     "/noticia",
@@ -416,6 +489,39 @@ def eh_url_inep_bloqueada(
     return False
 
 
+def eh_anos_iniciais(
+    url: str,
+    titulo: str = "",
+    termos_anos_iniciais: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Indica se URL/título pertence ao 1º–5º ano / EF1 / ANA (fora do foco 6º–9º ano)."""
+    lista = DEFAULT_TERMOS_ANOS_INICIAIS if termos_anos_iniciais is None else termos_anos_iniciais
+    return encontrar_termo_negativo(f"{url} {titulo}", lista) is not None
+
+
+def eh_outra_disciplina_bloqueada(
+    url: str,
+    titulo: str = "",
+    termos_outras_disc: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Indica se URL/título pertence a disciplina fora de Matemática e Língua Portuguesa."""
+    lista = (
+        DEFAULT_TERMOS_OUTRAS_DISCIPLINAS
+        if termos_outras_disc is None
+        else termos_outras_disc
+    )
+    path_url = urlparse(url or "").path or ""
+    if encontrar_termo_negativo(path_url, lista) is not None:
+        return True
+    blob = f"{url} {titulo}"
+    if encontrar_termo_negativo(blob, lista) is not None:
+        # Só libera se o título/URL declarar explicitamente Matemática ou Língua Portuguesa
+        # (ex.: questão de LP sobre "história em quadrinhos")
+        if encontrar_termo_negativo(blob, _TERMOS_DISCIPLINAS_PERMITIDAS) is None:
+            return True
+    return False
+
+
 def eh_etapa_ou_exame_bloqueado(
     url: str,
     titulo: str = "",
@@ -423,8 +529,10 @@ def eh_etapa_ou_exame_bloqueado(
     termos_em: list[str] | tuple[str, ...] | None = None,
     termos_es: list[str] | tuple[str, ...] | None = None,
     caminhos_inep: list[str] | tuple[str, ...] | None = None,
+    termos_anos_iniciais: list[str] | tuple[str, ...] | None = None,
+    termos_outras_disc: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[bool, str]:
-    """Verifica de forma unificada se URL/título é de outro exame, Ensino Médio, Superior ou INEP bloqueado."""
+    """Verifica de forma unificada se URL/título está fora do foco 6º–9º ano Mat/LP."""
     if eh_url_inep_bloqueada(url, caminhos_inep):
         return True, "URL do INEP em seção bloqueada (notícias/assessoria/comunicados/ENEM/ENAMED/EM/ES)."
     if eh_outro_exame_irrelevante(url, titulo, termos_exames):
@@ -432,6 +540,10 @@ def eh_etapa_ou_exame_bloqueado(
     eh_etapa, motivo_etapa = eh_ensino_medio_ou_superior(url, titulo, termos_em, termos_es)
     if eh_etapa:
         return True, motivo_etapa
+    if eh_anos_iniciais(url, titulo, termos_anos_iniciais):
+        return True, "Anos iniciais (1º ao 5º ano / ANA / EF1) fora do foco exclusivo (6º ao 9º ano)."
+    if eh_outra_disciplina_bloqueada(url, titulo, termos_outras_disc):
+        return True, "Disciplina fora do foco exclusivo (apenas Matemática e Língua Portuguesa)."
     return False, ""
 
 
@@ -525,7 +637,7 @@ def inferir_metadados_link(url: str, titulo: str, sistema_padrao: str = "") -> t
     else:
         disciplina = ""
 
-    match_ano = re.search(r"(?<![0-9])([5-9])\s*[º°o]?(?:[\s\-_]*?)ano(?![a-z])", blob)
+    match_ano = re.search(r"(?<![0-9])([6-9])\s*[º°o]?(?:[\s\-_]*?)ano(?![a-z])", blob)
     if match_ano:
         ano = f"{match_ano.group(1)}º ano"
     else:
@@ -713,6 +825,12 @@ class ActiveDiscoverer:
         self.termos_ensino_superior = list(
             self.desc_cfg.get("termos_negativos_ensino_superior", DEFAULT_TERMOS_ENSINO_SUPERIOR)
         )
+        self.termos_anos_iniciais = list(
+            self.desc_cfg.get("termos_negativos_anos_iniciais", DEFAULT_TERMOS_ANOS_INICIAIS)
+        )
+        self.termos_outras_disciplinas = list(
+            self.desc_cfg.get("termos_negativos_outras_disciplinas", DEFAULT_TERMOS_OUTRAS_DISCIPLINAS)
+        )
         self.caminhos_bloqueados_inep = list(
             self.desc_cfg.get("caminhos_bloqueados_inep", DEFAULT_CAMINHOS_BLOQUEADOS_INEP)
         )
@@ -827,6 +945,8 @@ class ActiveDiscoverer:
             termos_em=self.termos_ensino_medio,
             termos_es=self.termos_ensino_superior,
             caminhos_inep=self.caminhos_bloqueados_inep,
+            termos_anos_iniciais=self.termos_anos_iniciais,
+            termos_outras_disc=self.termos_outras_disciplinas,
         )
         if bloqueado_etapa:
             return
@@ -919,6 +1039,8 @@ class ActiveDiscoverer:
                     termos_em=self.termos_ensino_medio,
                     termos_es=self.termos_ensino_superior,
                     caminhos_inep=self.caminhos_bloqueados_inep,
+                    termos_anos_iniciais=self.termos_anos_iniciais,
+                    termos_outras_disc=self.termos_outras_disciplinas,
                 )
                 if bloq_sub:
                     continue
