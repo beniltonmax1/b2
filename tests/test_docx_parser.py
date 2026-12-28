@@ -554,10 +554,10 @@ def test_descritor_por_descritor_e_lote1_gabaritos_sem_bom_e_grau_ordinal(tmp_pa
     assert len(qs_mat8) == 2
     assert all(q.descritor == "" for q in qs_mat8)
 
-    # 4. MonitorPipeline carrega warles_lote5.json automaticamente com limite 25
+    # 4. MonitorPipeline carrega warles_lote6.json automaticamente com limite 31
     pipe = MonitorPipeline(client=MagicMock(), discoverer=MagicMock())
-    assert pipe.max_warles_docx_por_rodada == 25
-    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 25
+    assert pipe.max_warles_docx_por_rodada == 31
+    assert len(pipe.warles_piloto_cfg.get("simulados", [])) == 31
 
 
 def _montar_docx_sequencia_customizada(
@@ -834,6 +834,25 @@ def test_carregamento_lote2_e_gabaritos_utf8_sem_bom() -> None:
     assert tamanhos_lote5.count(12) == 12
     assert tamanhos_lote5.count(10) == 13
     assert sum(tamanhos_lote5) == 274
+
+    # Valida também Lote 6 (31 simulados inéditos de 10q, sem sobrepor piloto/Lotes 1-5, UTF-8 sem BOM)
+    raw_lote6 = (root / "config" / "warles_lote6.json").read_bytes()
+    assert not raw_lote6.startswith(b"\xef\xbb\xbf"), "warles_lote6.json contém BOM UTF-8"
+    lote5_urls = {s["url_download"] for s in lote5}
+    usados_ate_l5 = usados_ate_l4 | lote5_urls
+    lote6 = json.loads(raw_lote6.decode("utf-8"))["simulados"]
+    assert len(lote6) == 31
+    assert len({s["url_download"] for s in lote6}) == 31
+    assert all(s["url_download"] not in usados_ate_l5 for s in lote6)
+    assert all("/Simulado/" in s["url_download"] and "/PorDescritor/" not in s["url_download"] for s in lote6)
+    assert all(s["ano_etapa"] in {"6º ano", "7º ano", "8º ano", "9º ano"} for s in lote6)
+    assert all(s["disciplina"] in {"Matemática", "Língua Portuguesa"} for s in lote6)
+    assert len(gabs_json) >= 121
+    assert total_gabs >= 1364
+    for item in lote6:
+        gab6 = carregar_gabarito_local_warles(item["url_download"], DEFAULT_WARLES_GABARITOS_PATH)
+        assert len(gab6) == 10
+        assert all(v in {"A", "B", "C", "D"} for v in gab6.values())
 
 
 
