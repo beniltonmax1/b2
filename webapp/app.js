@@ -26,7 +26,6 @@ const DEMO_DATA = {
     { codigo: 'MT-9-D18', codigo_curto: 'D18', disciplina: 'Matemática', etapa: '9º ano', descricao: 'Efetuar cálculos com números inteiros envolvendo as operações.' },
     { codigo: 'MT-9-D28', codigo_curto: 'D28', disciplina: 'Matemática', etapa: '9º ano', descricao: 'Resolver problema que envolva porcentagem.' },
     { codigo: 'MT-9-D36', codigo_curto: 'D36', disciplina: 'Matemática', etapa: '9º ano', descricao: 'Resolver problema envolvendo informações apresentadas em tabelas e/ou gráficos.' },
-    { codigo: 'LP-5-D01', codigo_curto: 'D1', disciplina: 'Língua Portuguesa', etapa: '5º ano', descricao: 'Localizar informações explícitas em um texto.' },
     { codigo: 'LP-9-D14', codigo_curto: 'D14', disciplina: 'Língua Portuguesa', etapa: '9º ano', descricao: 'Distinguir um fato da opinião relativa a esse fato.' }
   ],
   questoes: [
@@ -547,7 +546,7 @@ function renderSeletorDescritores() {
 
   const lista = state.descritores.filter((d) => {
     if (disc && d.disciplina !== disc) return false;
-    if (ano && (ano === '5º ano' || ano === '9º ano') && d.etapa && d.etapa !== ano) return false;
+    if (ano && ano === '9º ano' && d.etapa && d.etapa !== ano) return false;
     return true;
   });
 
