@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
+from pathlib import Path
 from unittest.mock import MagicMock
+
+import requests
 
 from src.dedupe import DedupeConfig, sha256_bytes
 from src.monitor import (
@@ -130,3 +134,79 @@ def test_monitor_camada1_e_leitura_entrada_pdfs_drive() -> None:
     assert mock_client.mover_pdf_processado.call_count == 2
     assert mock_client.registrar_log.call_count == 1
     assert sha_pdf == mock_client.upsert_questoes.call_args[0][0][0]["sha256_pdf_origem"]
+
+
+def test_monitor_piloto_warles_circuit_breaker_apos_3_falhas_conexao(
+    tmp_path: Path, caplog
+) -> None:
+    lote_path = tmp_path / "warles_lote_teste.json"
+    lote_path.write_text(
+        json.dumps(
+            {
+                "simulados": [
+                    {
+                        "titulo": f"Simulado {i} (9º Ano - Matemática)",
+                        "url_post": "https://profwarles.blogspot.com/2012/07/simulados.html",
+                        "url_download": f"https://blogdoprofwarles.com/Simulado/Mat/9°Ano-EF/sim{i}.docx",
+                        "disciplina": "Matemática",
+                        "ano_etapa": "9º ano",
+                        "sistema": "SAEB",
+                        "ativo": True,
+                    }
+                    for i in range(1, 6)
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    mock_client = MagicMock()
+    mock_client.configurado = True
+    mock_client.listar_hashes_existentes.return_value = {
+        "hashes_pdf": [],
+        "questoes_indice": [],
+    }
+    mock_client.listar_fontes_descobertas.return_value = []
+    mock_client.listar_entrada_pdfs.return_value = []
+    mock_client.listar_simulados.return_value = []
+    mock_client.listar_questoes.return_value = []
+
+    mock_discoverer = MagicMock()
+    mock_discoverer.executar_descoberta.return_value = []
+
+    mock_session = MagicMock()
+    mock_session.get.side_effect = [
+        requests.exceptions.ConnectionError(
+            "HTTPSConnectionPool(host='blogdoprofwarles.com', port=443): "
+            "NewConnectionError: [Errno 101] Network is unreachable"
+        ),
+        requests.exceptions.Timeout("connect timed out"),
+        requests.exceptions.ConnectionError("[Errno 101] Network is unreachable"),
+        requests.exceptions.ConnectionError("não deveria ser tentado #4"),
+        requests.exceptions.ConnectionError("não deveria ser tentado #5"),
+    ]
+
+    pipeline = MonitorPipeline(
+        client=mock_client,
+        discoverer=mock_discoverer,
+        session=mock_session,
+        warles_piloto_path=lote_path,
+        warles_piloto_ativo=True,
+    )
+    pipeline.max_warles_docx_por_rodada = 5
+
+    with caplog.at_level(logging.WARNING):
+        resumo = pipeline.executar(origem="manual", dry_run=False)
+
+    assert mock_session.get.call_count == 3
+    assert resumo.erros == 3
+    assert any(
+        rec.levelno == logging.WARNING and "circuit breaker" in rec.message.lower()
+        for rec in caplog.records
+    )
+    assert any(
+        e.startswith("warles_circuit_breaker:")
+        for e in resumo.detalhes.get("erros_lista", [])
+    )
+    assert mock_client.registrar_log.call_count == 1

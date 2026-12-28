@@ -58,6 +58,69 @@ DEFAULT_MATRIZ_PATH = ROOT_DIR / "config" / "matriz_descritores.json"
 DEFAULT_WARLES_PILOTO_PATH = ROOT_DIR / "config" / "warles_piloto.json"
 
 
+WARLES_CIRCUIT_BREAKER_LIMITE = 3
+
+
+def _eh_falha_conexao(exc: BaseException) -> bool:
+    """Identifica falhas de rede/conexão para acionamento do circuit breaker."""
+    vistos: set[int] = set()
+    pilha: list[BaseException] = [exc]
+    termos_conexao = (
+        "newconnectionerror",
+        "connectionerror",
+        "network is unreachable",
+        "errno 101",
+        "timed out",
+        "timeout",
+        "failed to establish a new connection",
+    )
+    nomes_conexao = {
+        "NewConnectionError",
+        "ConnectionError",
+        "Timeout",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "TimeoutError",
+        "ConnectTimeoutError",
+        "ReadTimeoutError",
+    }
+
+    while pilha:
+        atual = pilha.pop()
+        if id(atual) in vistos:
+            continue
+        vistos.add(id(atual))
+
+        if isinstance(
+            atual,
+            (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+                ConnectionError,
+                TimeoutError,
+            ),
+        ):
+            return True
+        if type(atual).__name__ in nomes_conexao:
+            return True
+        msg = str(atual).lower()
+        if any(termo in msg for termo in termos_conexao):
+            return True
+
+        for nxt in (
+            getattr(atual, "__cause__", None),
+            getattr(atual, "__context__", None),
+            getattr(atual, "reason", None),
+        ):
+            if isinstance(nxt, BaseException):
+                pilha.append(nxt)
+        for arg in getattr(atual, "args", ()):
+            if isinstance(arg, BaseException):
+                pilha.append(arg)
+
+    return False
+
+
 @dataclass
 class ResumoExecucao:
     origem: str = "cron_semanal"
@@ -564,6 +627,7 @@ class MonitorPipeline:
                 ][: self.max_warles_docx_por_rodada]
 
                 html_cache: dict[str, str] = {}
+                falhas_conexao_consecutivas = 0
                 for entrada in entradas_piloto:
                     url_dl = str(entrada.get("url_download", "") or "").strip()
                     url_post = str(entrada.get("url_post", "") or "").strip()
@@ -587,6 +651,7 @@ class MonitorPipeline:
                         continue
                     try:
                         docx_bytes = self._baixar_docx_http(url_dl)
+                        falhas_conexao_consecutivas = 0
                         if not docx_bytes:
                             continue
                         sha_cand = sha256_bytes(docx_bytes)
@@ -625,6 +690,19 @@ class MonitorPipeline:
                         logger.warning("[Piloto Warles] Falha em %s: %s", url_dl, exc)
                         resumo.erros += 1
                         erros_lista.append(f"warles_docx({url_dl}): {exc}")
+                        if _eh_falha_conexao(exc):
+                            falhas_conexao_consecutivas += 1
+                            if falhas_conexao_consecutivas >= WARLES_CIRCUIT_BREAKER_LIMITE:
+                                aviso_cb = (
+                                    f"[Piloto Warles] Circuit breaker acionado após "
+                                    f"{falhas_conexao_consecutivas} falhas consecutivas de conexão; "
+                                    f"interrompendo downloads restantes."
+                                )
+                                logger.warning(aviso_cb)
+                                erros_lista.append(f"warles_circuit_breaker: {aviso_cb}")
+                                break
+                        else:
+                            falhas_conexao_consecutivas = 0
 
         # 5. Regeneração condicional de simulados com atualizacao_automatica = "SIM"
         if not dry_run and self.client.configurado:

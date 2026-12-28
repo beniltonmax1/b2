@@ -26,6 +26,7 @@ concurrency:
 jobs:
   monitorar:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout do repositório
         uses: actions/checkout@v4
