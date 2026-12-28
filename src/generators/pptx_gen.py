@@ -66,6 +66,8 @@ def gerar_pptx(
     meta: SimuladoMetadata,
     caminho_saida: Path | str,
     dedupe_cfg: DedupeConfig | None = None,
+    sheets_client: Any | None = None,
+    downloader: Any | None = None,
 ) -> Path:
     """Gera apresentação .pptx (1 questão por slide + slides finais de gabarito)."""
     unicas, _removidas = preparar_questoes_simulado(questoes, dedupe_cfg=dedupe_cfg)
@@ -129,7 +131,12 @@ def gerar_pptx(
         p_hdr.font.bold = True
         p_hdr.font.color.rgb = AZUL_ESCURO
 
-        img_path = resolver_imagem_local(q, cache_dir=cache_dir)
+        img_path = resolver_imagem_local(
+            q,
+            cache_dir=cache_dir,
+            sheets_client=sheets_client,
+            downloader=downloader,
+        )
         corpo_y_in = topo_y_in + 0.55
 
         if img_path:

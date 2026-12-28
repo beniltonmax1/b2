@@ -47,6 +47,8 @@ def gerar_docx(
     meta: SimuladoMetadata,
     caminho_saida: Path | str,
     dedupe_cfg: DedupeConfig | None = None,
+    sheets_client: Any | None = None,
+    downloader: Any | None = None,
 ) -> Path:
     """Monta documento .docx editável com versão do aluno e gabarito final."""
     unicas, _removidas = preparar_questoes_simulado(questoes, dedupe_cfg=dedupe_cfg)
@@ -106,7 +108,12 @@ def gerar_docx(
         p_enun = doc.add_paragraph(enunciado)
         p_enun.paragraph_format.space_after = Pt(4)
 
-        img_path = resolver_imagem_local(q, cache_dir=cache_dir)
+        img_path = resolver_imagem_local(
+            q,
+            cache_dir=cache_dir,
+            sheets_client=sheets_client,
+            downloader=downloader,
+        )
         if img_path:
             p_fig = doc.add_paragraph()
             p_fig.alignment = WD_ALIGN_PARAGRAPH.CENTER

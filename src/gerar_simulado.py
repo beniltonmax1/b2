@@ -41,6 +41,8 @@ def gerar_pacote_simulado(
     diretorio_saida: Path | str,
     id_simulado: str | None = None,
     dedupe_cfg: DedupeConfig | None = None,
+    sheets_client: Any | None = None,
+    downloader: Any | None = None,
 ) -> dict[str, Path]:
     """Gera os formatos solicitados (PDF, DOCX, PPTX) aplicando dedupe_selecao()."""
     sim_id = id_simulado or f"SIM-{uuid.uuid4().hex[:8].upper()}"
@@ -52,17 +54,35 @@ def gerar_pacote_simulado(
     gerados: dict[str, Path] = {}
 
     if "PDF" in fmt_set:
-        pdfs = gerar_pdfs(questoes, meta, out_dir, prefixo_arquivo=prefixo, dedupe_cfg=dedupe_cfg)
+        pdfs = gerar_pdfs(
+            questoes,
+            meta,
+            out_dir,
+            prefixo_arquivo=prefixo,
+            dedupe_cfg=dedupe_cfg,
+            sheets_client=sheets_client,
+            downloader=downloader,
+        )
         gerados.update(pdfs)
 
     if "DOCX" in fmt_set:
         gerados["docx"] = gerar_docx(
-            questoes, meta, out_dir / f"{prefixo}.docx", dedupe_cfg=dedupe_cfg
+            questoes,
+            meta,
+            out_dir / f"{prefixo}.docx",
+            dedupe_cfg=dedupe_cfg,
+            sheets_client=sheets_client,
+            downloader=downloader,
         )
 
     if "PPTX" in fmt_set:
         gerados["pptx"] = gerar_pptx(
-            questoes, meta, out_dir / f"{prefixo}.pptx", dedupe_cfg=dedupe_cfg
+            questoes,
+            meta,
+            out_dir / f"{prefixo}.pptx",
+            dedupe_cfg=dedupe_cfg,
+            sheets_client=sheets_client,
+            downloader=downloader,
         )
 
     return gerados
@@ -96,6 +116,7 @@ def regenerar_simulado_existente(
         diretorio_saida=diretorio_saida,
         id_simulado=id_sim,
         dedupe_cfg=DedupeConfig.from_settings(DEFAULT_SETTINGS_PATH),
+        sheets_client=client,
     )
 
     urls: dict[str, str] = {}
@@ -189,7 +210,15 @@ def main() -> None:
             descritores=descritores,
             cabecalho_png=args.cabecalho,
         )
-        gerar_pacote_simulado(selecionadas, meta, formatos, args.saida, id_sim, dedupe_cfg)
+        gerar_pacote_simulado(
+            selecionadas,
+            meta,
+            formatos,
+            args.saida,
+            id_sim,
+            dedupe_cfg,
+            sheets_client=client,
+        )
     else:
         regenerar_simulado_existente(sim_dict, selecionadas, fp, client, diretorio_saida=args.saida)
 

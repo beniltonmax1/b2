@@ -47,6 +47,8 @@ def renderizar_html_simulado(
     meta: SimuladoMetadata,
     versao_professor: bool = False,
     cache_dir: Path | None = None,
+    sheets_client: Any | None = None,
+    downloader: Any | None = None,
 ) -> str:
     """Renderiza HTML/CSS pronto para impressão A4 (WeasyPrint ou navegador)."""
     cabecalho_uri = _img_para_data_uri(meta.resolver_cabecalho())
@@ -61,7 +63,12 @@ def renderizar_html_simulado(
         gab = str(q.get("gabarito", "") or "").strip().upper()
         alts = extrair_alternativas_lista(q)
 
-        img_path = resolver_imagem_local(q, cache_dir=cache_dir)
+        img_path = resolver_imagem_local(
+            q,
+            cache_dir=cache_dir,
+            sheets_client=sheets_client,
+            downloader=downloader,
+        )
         img_uri = _img_para_data_uri(img_path)
         img_html = (
             f'<div class="q-img"><img src="{img_uri}" alt="Figura da questão {idx}"></div>'
@@ -230,6 +237,8 @@ def gerar_pdfs(
     diretorio_saida: Path | str,
     prefixo_arquivo: str = "simulado",
     dedupe_cfg: DedupeConfig | None = None,
+    sheets_client: Any | None = None,
+    downloader: Any | None = None,
 ) -> dict[str, Path]:
     """Gera PDF do aluno e PDF do professor (após dedupe_selecao()).
 
@@ -240,8 +249,22 @@ def gerar_pdfs(
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = out_dir / "_img_cache"
 
-    html_aluno = renderizar_html_simulado(unicas, meta, versao_professor=False, cache_dir=cache_dir)
-    html_prof = renderizar_html_simulado(unicas, meta, versao_professor=True, cache_dir=cache_dir)
+    html_aluno = renderizar_html_simulado(
+        unicas,
+        meta,
+        versao_professor=False,
+        cache_dir=cache_dir,
+        sheets_client=sheets_client,
+        downloader=downloader,
+    )
+    html_prof = renderizar_html_simulado(
+        unicas,
+        meta,
+        versao_professor=True,
+        cache_dir=cache_dir,
+        sheets_client=sheets_client,
+        downloader=downloader,
+    )
 
     path_html_aluno = out_dir / f"{prefixo_arquivo}_aluno.html"
     path_html_prof = out_dir / f"{prefixo_arquivo}_professor.html"
