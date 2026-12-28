@@ -210,8 +210,8 @@ class MonitorPipeline:
                 self.settings.get("max_warles_docx_por_rodada", 12),
             )
         )
-        # Respeita max_warles_docx_por_rodada configurado (com teto de segurança de 25 por rodada)
-        self.max_warles_docx_por_rodada = min(25, max(0, max_piloto_cfg))
+        # Respeita max_warles_docx_por_rodada configurado (com teto de segurança de 35 por rodada)
+        self.max_warles_docx_por_rodada = min(35, max(0, max_piloto_cfg))
 
         # Prioriza warles_piloto_path explícito (testes/override), depois warles_lote_arquivo
         # de config/settings.json e por fim warles_piloto_path/DEFAULT_WARLES_PILOTO_PATH.
