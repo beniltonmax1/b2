@@ -168,7 +168,8 @@ function onOpen() {
 
 /**
  * Cria ou padroniza a aba "Usuarios" na planilha e pré-popula linhas modelo
- * (sem senhas reais no código) caso a aba ainda esteja vazia.
+ * com senhas simples de exemplo (sem senhas reais pessoais) caso a aba esteja
+ * vazia ou contenha apenas o cabeçalho.
  */
 function configurarAbaUsuarios() {
   var ss = obterPlanilha_();
@@ -205,11 +206,15 @@ function configurarAbaUsuarios() {
   var modelosCriados = 0;
   if (sheet.getLastRow() < 2) {
     var modelos = [
-      ['admin', 'Administrador', 'admin', '', '', '', 'SIM', ''],
-      ['diretor', 'Diretor', 'diretor', '', '', '', 'SIM', ''],
-      ['professor', 'Professor', 'professor', '', '', '', 'SIM', ''],
-      ['aluno', 'Aluno', 'aluno', '', '', '', 'SIM', '']
+      ['admin', 'Benílton', 'admin', 'Admin@2026', '', '', 'SIM', ''],
+      ['diretor', 'Diretor', 'diretor', 'Diretor@2026', '', '', 'SIM', '']
     ];
+    for (var p = 1; p <= 10; p++) {
+      modelos.push(['professor' + p, 'Professor ' + p, 'professor', 'Prof@2026', '', '', 'SIM', '']);
+    }
+    for (var a = 1; a <= 10; a++) {
+      modelos.push(['aluno' + a, 'Aluno ' + a, 'aluno', 'Aluno@2026', '', '', 'SIM', '']);
+    }
     var cabMap = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
     var linhas = modelos.map(function (m) {
       var obj = {};
