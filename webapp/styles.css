@@ -666,6 +666,7 @@ th { background: #f8fafc; color: var(--muted); font-weight: 700; }
 }
 
 .user-pill.role-admin { background: #dbeafe; color: #1e3a8a; }
+.user-pill.role-diretor { background: #fef3c7; color: #92400e; }
 .user-pill.role-professor { background: #dcfce7; color: #166534; }
 .user-pill.role-aluno { background: #f3e8ff; color: #6b21a8; }
 

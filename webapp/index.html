@@ -38,8 +38,6 @@
       </div>
 
       <div class="auth-body">
-        <div id="loginServerBadge" class="info-banner auth-status-banner"></div>
-
         <form id="formLogin" class="auth-form" autocomplete="on">
           <div class="field">
             <label for="loginUsuario">Usuário</label>
@@ -57,34 +55,6 @@
             Entrar
           </button>
         </form>
-
-        <!-- Fallback explícito APENAS para desenvolvimento sem backend configurado -->
-        <div id="loginDevFallback" class="dev-fallback-box hidden">
-          <p class="dev-fallback-title">Modo Desenvolvimento Local (sem backend configurado)</p>
-          <p class="muted">
-            Nenhuma URL do Apps Script está configurada neste navegador. Você pode testar os 3 perfis localmente com dados de demonstração (sem substituir autenticação real em produção):
-          </p>
-          <div class="dev-fallback-actions">
-            <button type="button" class="btn btn-secondary btn-sm btn-dev-login" data-role="admin">Admin (Demo)</button>
-            <button type="button" class="btn btn-secondary btn-sm btn-dev-login" data-role="professor">Professor (Demo)</button>
-            <button type="button" class="btn btn-secondary btn-sm btn-dev-login" data-role="aluno">Aluno (Demo)</button>
-          </div>
-        </div>
-
-        <!-- Configuração mínima da URL do servidor (sem expor PAT nem API_TOKEN) -->
-        <details id="detalhesServidorLogin" class="auth-details">
-          <summary>Conectar servidor (Apps Script)</summary>
-          <div class="auth-details-body">
-            <div class="field">
-              <label for="loginAppsUrl">URL do Web App Google Apps Script</label>
-              <input type="url" id="loginAppsUrl" placeholder="https://script.google.com/macros/s/.../exec">
-            </div>
-            <div class="actions-row">
-              <button type="button" id="btnSalvarUrlLogin" class="btn btn-secondary btn-sm">Salvar URL</button>
-              <button type="button" id="btnLimparUrlLogin" class="btn btn-secondary btn-sm">Usar modo local</button>
-            </div>
-          </div>
-        </details>
 
         <p class="credito-rodape">Projeto idealizado pelo Professor Benílton</p>
       </div>
@@ -111,15 +81,15 @@
     </header>
 
     <section class="kpi-strip" id="kpiStrip">
-      <div class="kpi-card" data-roles="admin,professor,aluno">
+      <div class="kpi-card" data-roles="admin,diretor,professor,aluno">
         <span class="kpi-label" id="lblKpiAprovadas">Questões Aprovadas</span>
         <strong class="kpi-value" id="kpiAprovadas">0</strong>
       </div>
-      <div class="kpi-card" data-roles="admin,professor">
+      <div class="kpi-card" data-roles="admin,diretor,professor">
         <span class="kpi-label">Pendentes de Revisão</span>
         <strong class="kpi-value kpi-warn" id="kpiPendentes">0</strong>
       </div>
-      <div class="kpi-card" data-roles="admin,professor">
+      <div class="kpi-card" data-roles="admin,diretor,professor">
         <span class="kpi-label">Pendência de Imagem</span>
         <strong class="kpi-value kpi-danger" id="kpiSemImagem">0</strong>
       </div>
@@ -127,17 +97,17 @@
         <span class="kpi-label">Fontes Aguardando Aprovação</span>
         <strong class="kpi-value kpi-info" id="kpiFontesPendentes">0</strong>
       </div>
-      <div class="kpi-card" data-roles="admin,professor,aluno">
+      <div class="kpi-card" data-roles="admin,diretor,professor,aluno">
         <span class="kpi-label" id="lblKpiSimulados">Simulados Gerados</span>
         <strong class="kpi-value" id="kpiSimulados">0</strong>
       </div>
     </section>
 
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="questoes" data-roles="admin,professor,aluno" id="tabBtnQuestoes" role="tab">Fila de Questões</button>
+      <button class="tab active" data-tab="questoes" data-roles="admin,diretor,professor,aluno" id="tabBtnQuestoes" role="tab">Fila de Questões</button>
       <button class="tab" data-tab="fontes" data-roles="admin" role="tab">Fontes Descobertas</button>
-      <button class="tab" data-tab="simulado" data-roles="admin,professor" role="tab">Montar Simulado</button>
-      <button class="tab" data-tab="historico" data-roles="admin,professor,aluno" id="tabBtnHistorico" role="tab">Simulados &amp; Logs</button>
+      <button class="tab" data-tab="simulado" data-roles="admin,diretor,professor" role="tab">Montar Simulado</button>
+      <button class="tab" data-tab="historico" data-roles="admin,diretor,professor,aluno" id="tabBtnHistorico" role="tab">Simulados &amp; Logs</button>
     </nav>
 
     <main class="container">
@@ -172,7 +142,7 @@
               <option value="">Todos os descritores</option>
             </select>
           </div>
-          <div class="field" data-roles="admin,professor">
+          <div class="field" data-roles="admin,diretor,professor">
             <label for="fStatus">Status de Revisão</label>
             <select id="fStatus">
               <option value="">Todos</option>
@@ -181,7 +151,7 @@
               <option value="Rejeitada">Rejeitada</option>
             </select>
           </div>
-          <div class="field" data-roles="admin,professor">
+          <div class="field" data-roles="admin,diretor,professor">
             <label for="fImagem">Imagem</label>
             <select id="fImagem">
               <option value="">Todas</option>
@@ -224,8 +194,8 @@
         <div id="listaFontes" class="stack"></div>
       </section>
 
-      <!-- ABA 3: GERAR SIMULADO (admin, professor) -->
-      <section id="tab-simulado" class="tab-panel" data-roles="admin,professor">
+      <!-- ABA 3: GERAR SIMULADO (admin, diretor, professor) -->
+      <section id="tab-simulado" class="tab-panel" data-roles="admin,diretor,professor">
         <div class="grid-2">
           <div class="card">
             <h2>Configurar Novo Simulado</h2>
@@ -286,10 +256,10 @@
                 <button type="submit" class="btn btn-primary" id="btnDispararSimulado" data-roles="admin">
                   Disparar Workflow gerar_simulado.yml
                 </button>
-                <button type="button" class="btn btn-primary" id="btnExportarSelecao" data-roles="professor">
+                <button type="button" class="btn btn-primary" id="btnExportarSelecao" data-roles="diretor,professor">
                   Exportar Seleção (JSON)
                 </button>
-                <p class="muted" data-roles="professor" style="align-self:center;">
+                <p class="muted" data-roles="diretor,professor" style="align-self:center;">
                   O disparo automático no GitHub Actions é restrito ao perfil Administrador.
                 </p>
               </div>
@@ -305,7 +275,7 @@
       </section>
 
       <!-- ABA 4: HISTÓRICO E LOGS -->
-      <section id="tab-historico" class="tab-panel" data-roles="admin,professor,aluno">
+      <section id="tab-historico" class="tab-panel" data-roles="admin,diretor,professor,aluno">
         <div class="card">
           <h2>Simulados Gerados</h2>
           <div class="table-wrap">
@@ -316,7 +286,7 @@
                   <th>Título</th>
                   <th>Disciplina / Ano</th>
                   <th>Questões</th>
-                  <th data-roles="admin,professor">Auto</th>
+                  <th data-roles="admin,diretor,professor">Auto</th>
                   <th>Downloads</th>
                   <th>Última Geração</th>
                 </tr>
@@ -359,7 +329,7 @@
       <h2>Conexões (apenas Administrador)</h2>
       <p class="muted">
         Nenhum segredo fica salvo no código estático do GitHub Pages. Os tokens ficam somente no
-        <code>localStorage</code> do navegador do administrador e nunca são exibidos para Professor ou Aluno.
+        <code>localStorage</code> do navegador do administrador e nunca são exibidos para Diretor, Professor ou Aluno.
       </p>
       <div class="field">
         <label for="cfgAppsUrl">URL do Web App Google Apps Script</label>

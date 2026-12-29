@@ -2,8 +2,9 @@
  * PWA Banco de Simulados SAEB/SAEPE
  * - Aviso inicial antes do login ("Projeto idealizado pelo Professor Benílton")
  * - Login/senha validados no backend Google Apps Script (hash SHA-256 + salt em PropertiesService)
- *   com fallback explícito apenas para desenvolvimento local quando não há backend configurado
- * - 3 perfis: admin (total), professor (simulados/filtros/downloads, sem PAT), aluno (restrito, sem gabarito/PAT)
+ *   conectado automaticamente pela URL padrão /exec (substituível apenas nas Configurações do admin)
+ * - 4 perfis: admin (total), diretor (questões/filtros/histórico/downloads e montar/exportar simulados, sem config/PAT/edição),
+ *   professor (simulados/filtros/downloads, sem PAT), aluno (restrito, sem gabarito/PAT)
  * - Filtros por disciplina, ano/etapa, descritor, status de revisão e pendência de imagem
  * - Proxy autenticado action=imagem do Apps Script preservado para todos os perfis autenticados
  * - Camada 4 no PWA: dedupeSelecao()
@@ -12,6 +13,7 @@
 
 const STORAGE_KEY = 'saeb_saepe_pwa_config_v1';
 const SESSION_KEY = 'saeb_saepe_pwa_session_v1';
+const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw00SPx1fCVtFcEnQRmqd-Uvp-4M-nIUXeFWKOgIQqs5DurHflU1vaNzXuskdffQUT4/exec';
 
 // Cache em memória por sessão para imagens privadas carregadas via Apps Script
 const imageCache = new Map();
@@ -20,6 +22,7 @@ const IMG_CONCORRENCIA_MAX = 4;
 
 const PERFIS_LABEL = {
   admin: 'Administrador',
+  diretor: 'Diretor',
   professor: 'Professor',
   aluno: 'Aluno'
 };
@@ -254,6 +257,10 @@ function ehAdmin() {
   return perfilAtual() === 'admin';
 }
 
+function ehDiretor() {
+  return perfilAtual() === 'diretor';
+}
+
 function ehProfessor() {
   return perfilAtual() === 'professor';
 }
@@ -262,8 +269,12 @@ function ehAluno() {
   return perfilAtual() === 'aluno';
 }
 
+function obterAppsUrl() {
+  return String(state.config.appsUrl || '').trim() || DEFAULT_APPS_SCRIPT_URL;
+}
+
 function temBackendConfigurado() {
-  return Boolean(String(state.config.appsUrl || '').trim());
+  return Boolean(obterAppsUrl());
 }
 
 /**
@@ -396,7 +407,7 @@ async function buscarImagemDriveAutenticada(fileId) {
 
   const promessa = (async () => {
     const creds = credenciaisRequisicao();
-    if (!state.config.appsUrl || (!creds.session_token && !creds.token)) {
+    if (!obterAppsUrl() || (!creds.session_token && !creds.token)) {
       throw new Error('Faça login conectado ao Apps Script para carregar imagens privadas do Drive.');
     }
     const data = await apiAppsGet('imagem', { id: fileId });
@@ -566,7 +577,7 @@ function dedupeSelecao(questoes) {
 // Comunicação com Apps Script Web App
 // ---------------------------------------------------------------------------
 async function apiAppsGet(action, params = {}) {
-  const appsUrl = state.config.appsUrl;
+  const appsUrl = obterAppsUrl();
   const creds = credenciaisRequisicao();
   const qs = new URLSearchParams({ action, ...creds, ...params });
   const resp = await fetch(`${appsUrl}?${qs.toString()}`);
@@ -582,7 +593,7 @@ async function apiAppsGet(action, params = {}) {
 }
 
 async function apiAppsPost(action, payload = {}, semCredenciais = false) {
-  const appsUrl = state.config.appsUrl;
+  const appsUrl = obterAppsUrl();
   const creds = semCredenciais ? {} : credenciaisRequisicao();
   const resp = await fetch(appsUrl, {
     method: 'POST',
@@ -604,28 +615,12 @@ async function apiAppsPost(action, payload = {}, semCredenciais = false) {
 // Fluxo de Aviso Inicial, Login, Logout e Aplicação de Perfil na UI
 // ---------------------------------------------------------------------------
 function atualizarEstadoTelaLogin() {
-  const banner = document.getElementById('loginServerBadge');
-  const devBox = document.getElementById('loginDevFallback');
-  const urlInput = document.getElementById('loginAppsUrl');
   const btnEntrar = document.getElementById('btnEntrar');
   const inpUsuario = document.getElementById('loginUsuario');
   const inpSenha = document.getElementById('loginSenha');
-
-  if (urlInput) urlInput.value = state.config.appsUrl || '';
-
-  if (temBackendConfigurado()) {
-    banner.textContent = 'Servidor Apps Script configurado. Entre com seu usuário e senha.';
-    devBox.classList.add('hidden');
-    btnEntrar.disabled = false;
-    inpUsuario.disabled = false;
-    inpSenha.disabled = false;
-  } else {
-    banner.textContent = 'Sem backend configurado — usando fallback local apenas para desenvolvimento.';
-    devBox.classList.remove('hidden');
-    btnEntrar.disabled = true;
-    inpUsuario.disabled = true;
-    inpSenha.disabled = true;
-  }
+  if (btnEntrar) btnEntrar.disabled = false;
+  if (inpUsuario) inpUsuario.disabled = false;
+  if (inpSenha) inpSenha.disabled = false;
 }
 
 function mostrarAvisoInicial() {
@@ -650,6 +645,8 @@ function mostrarTelaLogin(msgErro = '') {
     errEl.textContent = '';
     errEl.classList.add('hidden');
   }
+  const inpUsuario = document.getElementById('loginUsuario');
+  if (inpUsuario) inpUsuario.focus();
 }
 
 function mostrarAppAutenticado() {
@@ -696,7 +693,7 @@ function aplicarPermissoesPerfil() {
     bannerAluno.classList.remove('hidden');
     fStatus.value = 'Aprovada';
     fImagem.value = '';
-  } else if (perfil === 'professor') {
+  } else if (perfil === 'professor' || perfil === 'diretor') {
     tabQ.textContent = 'Questões';
     tabH.textContent = 'Simulados';
     lblAprov.textContent = 'Questões Aprovadas';
@@ -734,7 +731,7 @@ async function realizarLoginRemoto(ev) {
   errEl.classList.add('hidden');
 
   if (!temBackendConfigurado()) {
-    errEl.textContent = 'Configure a URL do Apps Script ou use os botões de desenvolvimento local abaixo.';
+    errEl.textContent = 'Servidor indisponível no momento. Contate o administrador.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -773,25 +770,6 @@ async function realizarLoginRemoto(ev) {
     btn.disabled = false;
     btn.textContent = 'Entrar';
   }
-}
-
-function realizarLoginDevLocal(perfil) {
-  if (temBackendConfigurado()) {
-    mostrarToast('O servidor está configurado: faça login com usuário e senha.');
-    return;
-  }
-  salvarSessao({
-    session_token: '',
-    usuario: `demo_${perfil}`,
-    nome: `${PERFIS_LABEL[perfil]} (Dev)`,
-    perfil,
-    expira_em: '',
-    local_dev: true
-  });
-  imageCache.clear();
-  state.respostasAluno.clear();
-  mostrarAppAutenticado();
-  mostrarToast(`Acesso local de desenvolvimento ativado como ${PERFIS_LABEL[perfil]}.`);
 }
 
 function encerrarSessaoLocal(aviso = '') {
@@ -874,7 +852,7 @@ function renderizarTudo() {
   if (ehAdmin()) {
     renderFontes();
   }
-  if (ehAdmin() || ehProfessor()) {
+  if (ehAdmin() || ehDiretor() || ehProfessor()) {
     renderSeletorDescritores();
     renderPreviewSimulado();
   }
@@ -1018,7 +996,7 @@ function renderQuestoes() {
           <button class="btn btn-secondary btn-sm btn-salvar-q">Salvar Edição</button>
         </div>
       `;
-    } else if (perfil === 'professor') {
+    } else if (perfil === 'professor' || perfil === 'diretor') {
       actionsHtml = `
         <div class="q-actions">
           <span class="badge badge-blue">Descritor: ${escapeHtml(q.descritor || '—')}</span>
@@ -1577,20 +1555,6 @@ function init() {
       btn.textContent = 'Ver';
     }
   });
-  document.querySelectorAll('.btn-dev-login').forEach((btn) => {
-    btn.addEventListener('click', () => realizarLoginDevLocal(btn.dataset.role));
-  });
-  document.getElementById('btnSalvarUrlLogin').addEventListener('click', () => {
-    const url = document.getElementById('loginAppsUrl').value.trim();
-    salvarConfig({ ...state.config, appsUrl: url });
-    atualizarEstadoTelaLogin();
-    mostrarToast(url ? 'URL do Apps Script salva. Faça login com usuário e senha.' : 'URL removida (modo dev local).');
-  });
-  document.getElementById('btnLimparUrlLogin').addEventListener('click', () => {
-    salvarConfig({ ...state.config, appsUrl: '' });
-    atualizarEstadoTelaLogin();
-    mostrarToast('Modo desenvolvimento local ativado.');
-  });
 
   // 3. Abas
   document.querySelectorAll('.tab').forEach((btn) => {
@@ -1635,7 +1599,7 @@ function init() {
       mostrarToast('Acesso restrito ao perfil Administrador.');
       return;
     }
-    document.getElementById('cfgAppsUrl').value = state.config.appsUrl || '';
+    document.getElementById('cfgAppsUrl').value = obterAppsUrl();
     document.getElementById('cfgAppsToken').value = state.config.appsToken || '';
     document.getElementById('cfgGhOwner').value = state.config.ghOwner || '';
     document.getElementById('cfgGhRepo').value = state.config.ghRepo || 'b2';
@@ -1648,7 +1612,7 @@ function init() {
     ev.preventDefault();
     if (!ehAdmin()) return;
     salvarConfig({
-      appsUrl: document.getElementById('cfgAppsUrl').value.trim(),
+      appsUrl: document.getElementById('cfgAppsUrl').value.trim() || DEFAULT_APPS_SCRIPT_URL,
       appsToken: document.getElementById('cfgAppsToken').value.trim(),
       ghOwner: document.getElementById('cfgGhOwner').value.trim(),
       ghRepo: document.getElementById('cfgGhRepo').value.trim() || 'b2',

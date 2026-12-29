@@ -28,7 +28,7 @@ var SESSION_TTL_SECONDS = 21600; // 6 horas
 var LOGIN_MAX_TENTATIVAS = 5;
 var LOGIN_BLOQUEIO_SECONDS = 600; // 10 minutos
 var AUTH_HASH_ROUNDS = 200;
-var PERFIS_VALIDOS = { admin: true, professor: true, aluno: true };
+var PERFIS_VALIDOS = { admin: true, diretor: true, professor: true, aluno: true };
 
 var ABAS_SCHEMA = {
   Fontes: [
@@ -333,6 +333,7 @@ function salvarUsuariosAuth_(mapa) {
  *
  * Exemplo:
  *   configurarUsuario('admin', 'SUA_SENHA_FORTE_AQUI', 'admin', 'Professor Benílton');
+ *   configurarUsuario('diretor', 'SENHA_DIRETOR_FORTE', 'diretor', 'Direção Escolar');
  *   configurarUsuario('prof1', 'OUTRA_SENHA_FORTE', 'professor', 'Professor(a)');
  *   configurarUsuario('aluno1', 'SENHA_ALUNO', 'aluno', 'Turma 9º Ano');
  */
@@ -344,7 +345,7 @@ function configurarUsuario(usuario, senha, perfil, nomeExibicao) {
     throw new Error('Usuário inválido (mínimo 3 caracteres alfanuméricos, ponto, _ ou -).');
   }
   if (!PERFIS_VALIDOS[p]) {
-    throw new Error('Perfil inválido. Use: admin, professor ou aluno.');
+    throw new Error('Perfil inválido. Use: admin, diretor, professor ou aluno.');
   }
   if (s.length < 6) {
     throw new Error('A senha deve ter pelo menos 6 caracteres.');
@@ -395,14 +396,15 @@ function listarUsuariosConfigurados() {
 
 /**
  * Helper sem senhas no código: defina temporariamente em Script Properties
- * SETUP_ADMIN_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS, execute esta função
- * e ela criará os hashes e apagará as senhas temporárias automaticamente.
+ * SETUP_ADMIN_PASS, SETUP_DIRETOR_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS,
+ * execute esta função e ela criará os hashes e apagará as senhas temporárias automaticamente.
  */
 function configurarUsuariosIniciais() {
   var props = PropertiesService.getScriptProperties();
   var criados = [];
   var mapa = [
     { prop: 'SETUP_ADMIN_PASS', usuario: 'admin', perfil: 'admin', nome: 'Administrador' },
+    { prop: 'SETUP_DIRETOR_PASS', usuario: 'diretor', perfil: 'diretor', nome: 'Diretor' },
     { prop: 'SETUP_PROF_PASS', usuario: 'professor', perfil: 'professor', nome: 'Professor' },
     { prop: 'SETUP_ALUNO_PASS', usuario: 'aluno', perfil: 'aluno', nome: 'Aluno' }
   ];
@@ -416,7 +418,7 @@ function configurarUsuariosIniciais() {
   });
   if (!criados.length) {
     throw new Error(
-      'Nenhuma senha temporária encontrada. Defina SETUP_ADMIN_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS em Script Properties (mín. 6 caracteres) ou chame configurarUsuario(...).'
+      'Nenhuma senha temporária encontrada. Defina SETUP_ADMIN_PASS, SETUP_DIRETOR_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS em Script Properties (mín. 6 caracteres) ou chame configurarUsuario(...).'
     );
   }
   Logger.log('Usuários iniciais configurados e senhas temporárias removidas: ' + criados.join(', '));
@@ -627,7 +629,7 @@ function executarComLock_(fn) {
 
 /**
  * HTTP GET: consultas de leitura (usado pelo Python e pelo PWA).
- * Suporta session_token (perfis admin/professor/aluno) e API_TOKEN (pipeline/admin).
+ * Suporta session_token (perfis admin/diretor/professor/aluno) e API_TOKEN (pipeline/admin).
  */
 function doGet(e) {
   try {
@@ -681,10 +683,10 @@ function doGet(e) {
           });
         }
 
-        if (auth.perfil === 'professor') {
+        if (auth.perfil === 'professor' || auth.perfil === 'diretor') {
           return respostaJSON_({
             ok: true,
-            perfil: 'professor',
+            perfil: auth.perfil,
             descritores: descritores,
             questoes: todasQuestoes,
             fontes_descobertas: [],
@@ -765,7 +767,7 @@ function doGet(e) {
         return respostaJSON_(baixarArquivoDriveBase64_(params.file_id));
 
       case 'imagem':
-        // Proxy autenticado mantido para admin, professor, aluno e API_TOKEN
+        // Proxy autenticado mantido para admin, diretor, professor, aluno e API_TOKEN
         return respostaJSON_(obterImagemDriveBase64_(params.id || params.file_id));
 
       case 'auditar_imagens':
