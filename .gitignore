@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Saídas locais e temporários
+data/tmp/
+data/downloads/
+data/recortes/
+output/
+docx_cache/
+auditoria_*/
+correcao_q05/
+*.csv
+*.pdf
+*.docx
+*.pptx
+!tests/fixtures/*.pdf
+
+# Segredos e ambiente local
+.env
+.env.local
+service_account.json
+credentials.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
