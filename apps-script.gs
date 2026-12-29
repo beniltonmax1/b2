@@ -24,6 +24,11 @@ var NOME_PASTA_PROCESSADOS = 'Processados';
 var NOME_PASTA_RECORTES = 'Recortes_PNG';
 var NOME_PASTA_SIMULADOS = 'Simulados_Saida';
 var LOCK_TIMEOUT_MS = 30000;
+var SESSION_TTL_SECONDS = 21600; // 6 horas
+var LOGIN_MAX_TENTATIVAS = 5;
+var LOGIN_BLOQUEIO_SECONDS = 600; // 10 minutos
+var AUTH_HASH_ROUNDS = 200;
+var PERFIS_VALIDOS = { admin: true, professor: true, aluno: true };
 
 var ABAS_SCHEMA = {
   Fontes: [
@@ -261,10 +266,308 @@ function validarToken_(tokenRecebido) {
       erro: 'API_TOKEN não configurado em Script Properties do Apps Script.'
     };
   }
-  if (!tokenRecebido || String(tokenRecebido).trim() !== String(esperado).trim()) {
+  if (!tokenRecebido || !compararTempoConstante_(String(tokenRecebido).trim(), String(esperado).trim())) {
     return { ok: false, erro: 'Token inválido ou ausente.' };
   }
   return { ok: true };
+}
+
+function compararTempoConstante_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  var len = Math.max(sa.length, sb.length);
+  var diff = sa.length ^ sb.length;
+  for (var i = 0; i < len; i++) {
+    var ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    var cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= (ca ^ cb);
+  }
+  return diff === 0;
+}
+
+function bytesParaHex_(bytes) {
+  var out = [];
+  for (var i = 0; i < bytes.length; i++) {
+    var v = (bytes[i] < 0 ? bytes[i] + 256 : bytes[i]).toString(16);
+    if (v.length === 1) v = '0' + v;
+    out.push(v);
+  }
+  return out.join('');
+}
+
+function gerarHashSenha_(senha, salt, rounds) {
+  var iter = Number(rounds || AUTH_HASH_ROUNDS);
+  var valor = String(salt || '') + ':' + String(senha || '');
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, valor, Utilities.Charset.UTF_8);
+  var hex = bytesParaHex_(digest);
+  for (var i = 1; i < iter; i++) {
+    digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + hex, Utilities.Charset.UTF_8);
+    hex = bytesParaHex_(digest);
+  }
+  return hex;
+}
+
+function normalizarUsuario_(usuario) {
+  return String(usuario || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+}
+
+function lerUsuariosAuth_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('AUTH_USERS_JSON');
+  if (!raw) return {};
+  try {
+    var parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (e) {
+    Logger.log('Erro ao ler AUTH_USERS_JSON: ' + e);
+    return {};
+  }
+}
+
+function salvarUsuariosAuth_(mapa) {
+  PropertiesService.getScriptProperties().setProperty('AUTH_USERS_JSON', JSON.stringify(mapa || {}));
+}
+
+/**
+ * Cadastra ou atualiza um usuário no Script Properties com hash SHA-256 + salt.
+ * Execute no editor do Apps Script (NUNCA coloque senhas no repositório Git).
+ *
+ * Exemplo:
+ *   configurarUsuario('admin', 'SUA_SENHA_FORTE_AQUI', 'admin', 'Professor Benílton');
+ *   configurarUsuario('prof1', 'OUTRA_SENHA_FORTE', 'professor', 'Professor(a)');
+ *   configurarUsuario('aluno1', 'SENHA_ALUNO', 'aluno', 'Turma 9º Ano');
+ */
+function configurarUsuario(usuario, senha, perfil, nomeExibicao) {
+  var u = normalizarUsuario_(usuario);
+  var p = String(perfil || '').trim().toLowerCase();
+  var s = String(senha || '');
+  if (!u || u.length < 3) {
+    throw new Error('Usuário inválido (mínimo 3 caracteres alfanuméricos, ponto, _ ou -).');
+  }
+  if (!PERFIS_VALIDOS[p]) {
+    throw new Error('Perfil inválido. Use: admin, professor ou aluno.');
+  }
+  if (s.length < 6) {
+    throw new Error('A senha deve ter pelo menos 6 caracteres.');
+  }
+  var salt = Utilities.getUuid().replace(/-/g, '');
+  var hash = gerarHashSenha_(s, salt, AUTH_HASH_ROUNDS);
+  var usuarios = lerUsuariosAuth_();
+  usuarios[u] = {
+    usuario: u,
+    nome: String(nomeExibicao || u).trim(),
+    perfil: p,
+    salt: salt,
+    hash: hash,
+    rounds: AUTH_HASH_ROUNDS,
+    atualizado_em: agoraISO_()
+  };
+  salvarUsuariosAuth_(usuarios);
+  Logger.log('Usuário configurado com sucesso: ' + u + ' (perfil: ' + p + ')');
+  return { ok: true, usuario: u, perfil: p, nome: usuarios[u].nome };
+}
+
+function removerUsuario(usuario) {
+  var u = normalizarUsuario_(usuario);
+  var usuarios = lerUsuariosAuth_();
+  if (!usuarios[u]) {
+    return { ok: false, error: 'Usuário não encontrado: ' + u };
+  }
+  delete usuarios[u];
+  salvarUsuariosAuth_(usuarios);
+  Logger.log('Usuário removido: ' + u);
+  return { ok: true, usuario: u };
+}
+
+function listarUsuariosConfigurados() {
+  var usuarios = lerUsuariosAuth_();
+  var lista = Object.keys(usuarios).sort().map(function (k) {
+    var u = usuarios[k];
+    return {
+      usuario: u.usuario || k,
+      nome: u.nome || k,
+      perfil: u.perfil || 'aluno',
+      atualizado_em: u.atualizado_em || ''
+    };
+  });
+  Logger.log(JSON.stringify(lista, null, 2));
+  return lista;
+}
+
+/**
+ * Helper sem senhas no código: defina temporariamente em Script Properties
+ * SETUP_ADMIN_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS, execute esta função
+ * e ela criará os hashes e apagará as senhas temporárias automaticamente.
+ */
+function configurarUsuariosIniciais() {
+  var props = PropertiesService.getScriptProperties();
+  var criados = [];
+  var mapa = [
+    { prop: 'SETUP_ADMIN_PASS', usuario: 'admin', perfil: 'admin', nome: 'Administrador' },
+    { prop: 'SETUP_PROF_PASS', usuario: 'professor', perfil: 'professor', nome: 'Professor' },
+    { prop: 'SETUP_ALUNO_PASS', usuario: 'aluno', perfil: 'aluno', nome: 'Aluno' }
+  ];
+  mapa.forEach(function (item) {
+    var senhaTemp = props.getProperty(item.prop);
+    if (senhaTemp && String(senhaTemp).length >= 6) {
+      configurarUsuario(item.usuario, senhaTemp, item.perfil, item.nome);
+      props.deleteProperty(item.prop);
+      criados.push(item.usuario + ' (' + item.perfil + ')');
+    }
+  });
+  if (!criados.length) {
+    throw new Error(
+      'Nenhuma senha temporária encontrada. Defina SETUP_ADMIN_PASS, SETUP_PROF_PASS e/ou SETUP_ALUNO_PASS em Script Properties (mín. 6 caracteres) ou chame configurarUsuario(...).'
+    );
+  }
+  Logger.log('Usuários iniciais configurados e senhas temporárias removidas: ' + criados.join(', '));
+  return { ok: true, criados: criados };
+}
+
+function autenticarLogin_(payload) {
+  var usuario = normalizarUsuario_(payload.usuario);
+  var senha = String(payload.senha || '');
+  if (!usuario || !senha) {
+    return { ok: false, error: 'Informe usuário e senha.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var chaveFalhas = 'auth_fail_' + usuario;
+  var falhas = Number(cache.get(chaveFalhas) || 0);
+  if (falhas >= LOGIN_MAX_TENTATIVAS) {
+    return { ok: false, error: 'Muitas tentativas inválidas. Aguarde alguns minutos e tente novamente.' };
+  }
+
+  var usuarios = lerUsuariosAuth_();
+  var registro = usuarios[usuario];
+  var valido = false;
+  if (registro && registro.salt && registro.hash && PERFIS_VALIDOS[registro.perfil]) {
+    var hashCalculado = gerarHashSenha_(senha, registro.salt, registro.rounds || AUTH_HASH_ROUNDS);
+    valido = compararTempoConstante_(hashCalculado, registro.hash);
+  }
+
+  if (!valido) {
+    cache.put(chaveFalhas, String(falhas + 1), LOGIN_BLOQUEIO_SECONDS);
+    return { ok: false, error: 'Usuário ou senha inválidos.' };
+  }
+
+  cache.remove(chaveFalhas);
+  var sessionToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var expiraEm = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  var sessao = {
+    usuario: registro.usuario || usuario,
+    nome: registro.nome || usuario,
+    perfil: registro.perfil,
+    expira_em: expiraEm
+  };
+  cache.put('auth_sess_' + sessionToken, JSON.stringify(sessao), SESSION_TTL_SECONDS);
+
+  return {
+    ok: true,
+    session_token: sessionToken,
+    usuario: {
+      usuario: sessao.usuario,
+      nome: sessao.nome,
+      perfil: sessao.perfil
+    },
+    expira_em: expiraEm
+  };
+}
+
+function encerrarSessao_(sessionToken) {
+  var st = String(sessionToken || '').trim();
+  if (st) {
+    CacheService.getScriptCache().remove('auth_sess_' + st);
+  }
+  return { ok: true };
+}
+
+function autorizarRequisicao_(paramsOuPayload) {
+  var p = paramsOuPayload || {};
+  var sessionToken = String(p.session_token || '').trim();
+  if (sessionToken) {
+    var rawSessao = CacheService.getScriptCache().get('auth_sess_' + sessionToken);
+    if (!rawSessao) {
+      return { ok: false, code: 'SESSION_EXPIRED', erro: 'Sessão expirada ou inválida. Faça login novamente.' };
+    }
+    try {
+      var sessao = JSON.parse(rawSessao);
+      if (!sessao || !PERFIS_VALIDOS[sessao.perfil]) {
+        return { ok: false, code: 'SESSION_EXPIRED', erro: 'Sessão inválida.' };
+      }
+      return {
+        ok: true,
+        via: 'session',
+        usuario: sessao.usuario,
+        nome: sessao.nome,
+        perfil: sessao.perfil,
+        expira_em: sessao.expira_em || ''
+      };
+    } catch (e) {
+      return { ok: false, code: 'SESSION_EXPIRED', erro: 'Sessão corrompida. Faça login novamente.' };
+    }
+  }
+
+  var apiToken = String(p.token || '').trim();
+  if (apiToken) {
+    var authApi = validarToken_(apiToken);
+    if (!authApi.ok) {
+      return authApi;
+    }
+    return {
+      ok: true,
+      via: 'api_token',
+      usuario: 'sistema',
+      nome: 'API_TOKEN',
+      perfil: 'admin',
+      expira_em: ''
+    };
+  }
+
+  return { ok: false, code: 'UNAUTHORIZED', erro: 'Autenticação necessária (faça login ou informe API_TOKEN).' };
+}
+
+function exigirPerfil_(auth, perfisPermitidos) {
+  if (!auth || !auth.ok) {
+    return { ok: false, error: (auth && auth.erro) || 'Não autorizado.', code: (auth && auth.code) || 'UNAUTHORIZED' };
+  }
+  if (perfisPermitidos.indexOf(auth.perfil) === -1) {
+    return { ok: false, error: 'Acesso negado para o perfil "' + auth.perfil + '".', code: 'FORBIDDEN' };
+  }
+  return { ok: true };
+}
+
+function sanitizarQuestaoParaAluno_(q) {
+  return {
+    id_questao: q.id_questao,
+    sistema: q.sistema,
+    disciplina: q.disciplina,
+    ano_etapa: q.ano_etapa,
+    descritor: q.descritor,
+    enunciado: q.enunciado,
+    alt_a: q.alt_a,
+    alt_b: q.alt_b,
+    alt_c: q.alt_c,
+    alt_d: q.alt_d,
+    alt_e: q.alt_e,
+    tem_imagem: q.tem_imagem,
+    url_imagem: q.url_imagem,
+    dhash_imagem: q.dhash_imagem,
+    status_revisao: q.status_revisao
+  };
+}
+
+function sanitizarSimuladoParaAluno_(s) {
+  return {
+    id_simulado: s.id_simulado,
+    titulo: s.titulo,
+    disciplina: s.disciplina,
+    ano_etapa: s.ano_etapa,
+    sistema: s.sistema,
+    quantidade_questoes: s.quantidade_questoes,
+    url_pdf_aluno: s.url_pdf_aluno,
+    ultima_geracao: s.ultima_geracao,
+    status: s.status
+  };
 }
 
 function obterAba_(nomeAba) {
@@ -324,49 +627,107 @@ function executarComLock_(fn) {
 
 /**
  * HTTP GET: consultas de leitura (usado pelo Python e pelo PWA).
+ * Suporta session_token (perfis admin/professor/aluno) e API_TOKEN (pipeline/admin).
  */
 function doGet(e) {
   try {
     var params = (e && e.parameter) ? e.parameter : {};
-    var auth = validarToken_(params.token);
+    var action = params.action || 'ping';
+    var auth = autorizarRequisicao_(params);
     if (!auth.ok) {
-      return respostaJSON_({ ok: false, error: auth.erro });
+      return respostaJSON_({ ok: false, error: auth.erro, code: auth.code || 'UNAUTHORIZED' });
     }
 
-    var action = params.action || 'ping';
-
+    var perm;
     switch (action) {
       case 'ping':
         return respostaJSON_({
           ok: true,
           projeto: NOME_PLANILHA_PADRAO,
-          timestamp: agoraISO_()
+          timestamp: agoraISO_(),
+          perfil: auth.perfil
+        });
+
+      case 'sessao':
+        return respostaJSON_({
+          ok: true,
+          usuario: {
+            usuario: auth.usuario,
+            nome: auth.nome,
+            perfil: auth.perfil
+          },
+          via: auth.via,
+          expira_em: auth.expira_em || ''
         });
 
       case 'bootstrap_pwa':
+        var todasQuestoes = lerAbaComoObjetos_('Questoes');
+        var descritores = lerAbaComoObjetos_('Descritores');
+        var simulados = lerAbaComoObjetos_('Simulados_Gerados');
+
+        if (auth.perfil === 'aluno') {
+          var aprovadasAluno = todasQuestoes
+            .filter(function (q) { return String(q.status_revisao) === 'Aprovada'; })
+            .map(sanitizarQuestaoParaAluno_);
+          return respostaJSON_({
+            ok: true,
+            perfil: 'aluno',
+            descritores: descritores,
+            questoes: aprovadasAluno,
+            fontes_descobertas: [],
+            fontes: [],
+            simulados: simulados.map(sanitizarSimuladoParaAluno_),
+            logs: []
+          });
+        }
+
+        if (auth.perfil === 'professor') {
+          return respostaJSON_({
+            ok: true,
+            perfil: 'professor',
+            descritores: descritores,
+            questoes: todasQuestoes,
+            fontes_descobertas: [],
+            fontes: [],
+            simulados: simulados,
+            logs: []
+          });
+        }
+
         return respostaJSON_({
           ok: true,
-          descritores: lerAbaComoObjetos_('Descritores'),
-          questoes: lerAbaComoObjetos_('Questoes'),
+          perfil: 'admin',
+          descritores: descritores,
+          questoes: todasQuestoes,
           fontes_descobertas: lerAbaComoObjetos_('Fontes_Descobertas'),
           fontes: lerAbaComoObjetos_('Fontes'),
-          simulados: lerAbaComoObjetos_('Simulados_Gerados'),
+          simulados: simulados,
           logs: lerAbaComoObjetos_('Log_Execucoes').slice(-30).reverse()
         });
 
       case 'listar_questoes':
+        var filtradasQ = filtrarQuestoes_(lerAbaComoObjetos_('Questoes'), params);
+        if (auth.perfil === 'aluno') {
+          filtradasQ = filtradasQ
+            .filter(function (q) { return String(q.status_revisao) === 'Aprovada'; })
+            .map(sanitizarQuestaoParaAluno_);
+        }
         return respostaJSON_({
           ok: true,
-          questoes: filtrarQuestoes_(lerAbaComoObjetos_('Questoes'), params)
+          questoes: filtradasQ
         });
 
       case 'listar_fontes':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_({
           ok: true,
           fontes: lerAbaComoObjetos_('Fontes')
         });
 
       case 'listar_fontes_descobertas':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_({
           ok: true,
           fontes_descobertas: filtrarFontesDescobertas_(lerAbaComoObjetos_('Fontes_Descobertas'), params)
@@ -379,22 +740,38 @@ function doGet(e) {
         });
 
       case 'listar_simulados':
+        var simsLista = lerAbaComoObjetos_('Simulados_Gerados');
+        if (auth.perfil === 'aluno') {
+          simsLista = simsLista.map(sanitizarSimuladoParaAluno_);
+        }
         return respostaJSON_({
           ok: true,
-          simulados: lerAbaComoObjetos_('Simulados_Gerados')
+          simulados: simsLista
         });
 
       case 'listar_hashes_existentes':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_(obterIndiceDeduplicacao_());
 
       case 'listar_entrada_pdfs':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_(listarEntradaPdfsDrive_());
 
       case 'baixar_arquivo_drive':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_(baixarArquivoDriveBase64_(params.file_id));
 
       case 'imagem':
+        // Proxy autenticado mantido para admin, professor, aluno e API_TOKEN
         return respostaJSON_(obterImagemDriveBase64_(params.id || params.file_id));
+
+      case 'auditar_imagens':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
+        return respostaJSON_(auditarQuestoesSemImagem());
 
       default:
         return respostaJSON_({ ok: false, error: 'Ação GET desconhecida: ' + action });
@@ -405,19 +782,33 @@ function doGet(e) {
 }
 
 /**
- * HTTP POST: mutações protegidas por LockService (deduplicação Camada 4 + aprovação PWA + uploads).
+ * HTTP POST: login/logout e mutações protegidas por LockService e RBAC.
  */
 function doPost(e) {
   try {
     var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var payload = JSON.parse(raw);
-    var token = payload.token || (e && e.parameter ? e.parameter.token : '');
-    var auth = validarToken_(token);
-    if (!auth.ok) {
-      return respostaJSON_({ ok: false, error: auth.erro });
+    var action = payload.action || (e && e.parameter ? e.parameter.action : '');
+
+    if (action === 'login') {
+      return respostaJSON_(autenticarLogin_(payload));
+    }
+    if (action === 'logout') {
+      return respostaJSON_(encerrarSessao_(payload.session_token || (e && e.parameter ? e.parameter.session_token : '')));
     }
 
-    var action = payload.action || (e && e.parameter ? e.parameter.action : '');
+    var auth = autorizarRequisicao_({
+      token: payload.token || (e && e.parameter ? e.parameter.token : ''),
+      session_token: payload.session_token || (e && e.parameter ? e.parameter.session_token : '')
+    });
+    if (!auth.ok) {
+      return respostaJSON_({ ok: false, error: auth.erro, code: auth.code || 'UNAUTHORIZED' });
+    }
+
+    var perm = exigirPerfil_(auth, ['admin']);
+    if (!perm.ok) {
+      return respostaJSON_(perm);
+    }
 
     switch (action) {
       case 'upsert_questoes':
@@ -432,11 +823,13 @@ function doPost(e) {
 
       case 'atualizar_status_questao':
         return respostaJSON_(executarComLock_(function () {
+          payload.revisado_por = payload.revisado_por || auth.usuario || 'admin';
           return atualizarStatusQuestao_(payload);
         }));
 
       case 'atualizar_status_fonte':
         return respostaJSON_(executarComLock_(function () {
+          payload.revisado_por = payload.revisado_por || auth.usuario || 'admin';
           return atualizarStatusFonteDescoberta_(payload);
         }));
 
@@ -1078,4 +1471,108 @@ function uploadArquivoDrive_(nomeArquivo, conteudoBase64, mimeType, destino) {
     nome: file.getName(),
     url: urlDireta
   };
+}
+
+/**
+ * Audita a aba Questoes cruzando com a pasta Recortes_PNG do Google Drive.
+ * Separa tabelas/quadros já transcritos em texto de faltas reais de imagem.
+ * NUNCA inventa imagens — faltas reais permanecem para revisão humana.
+ */
+function auditarQuestoesSemImagem() {
+  var questoes = lerAbaComoObjetos_('Questoes');
+  var arquivosDrive = [];
+  try {
+    var pastas = garantirPastasDrive_();
+    var it = pastas.recortes.getFiles();
+    while (it.hasNext()) {
+      var f = it.next();
+      if (!f.isTrashed()) {
+        arquivosDrive.push({
+          id: f.getId(),
+          nome: f.getName(),
+          url: 'https://drive.google.com/uc?export=view&id=' + f.getId()
+        });
+      }
+    }
+  } catch (e) {
+    Logger.log('Aviso ao listar Recortes_PNG: ' + e);
+  }
+
+  var reFigEstrita = /(figura|imagem|gr[aá]fico|tirinha|charge|quadrinhos?|ilustra[cç][aã]o|fotografia|foto\b|mapa\b|planta baixa|desenho|cartaz|an[uú]ncio|esquema|diagrama|reta num[eé]rica|plano cartesiano|malha quadriculada|rel[oó]gio|balan[cç]a|term[oô]metro|infogr[aá]fico|bandeira|s[oó]lido geom[eé]trico|pol[ií]gono|tri[aâ]ngulo|circunfer[eê]ncia|logotipo|placa\b|etiqueta|r[oó]tulo|embalagem|p[oô]ster)/i;
+  var reTabelaQuadro = /(tabela|quadro|grade|agenda|calend[aá]rio|card[aá]pio|hor[aá]rio|lista de pre[cç]os)/i;
+
+  var faltasReais = [];
+  var tabelasTexto = [];
+  var textoPuro = 0;
+  var comImagem = 0;
+
+  questoes.forEach(function (q) {
+    var temImg = String(q.tem_imagem || '').trim().toUpperCase() === 'SIM';
+    var urlImg = String(q.url_imagem || '').trim();
+    if (temImg && urlImg) {
+      comImagem++;
+      return;
+    }
+
+    var en = String(q.enunciado || '').trim();
+    var exigeFig = reFigEstrita.test(en);
+    var citaTab = reTabelaQuadro.test(en);
+    var linhas = en.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var temDadosTranscritos = (en.indexOf('|') !== -1) ||
+      (en.match(/\d+/g) || []).length >= 2 ||
+      linhas.length >= 2 ||
+      /[+\-×x÷*/=]/i.test(en);
+
+    var idUpper = String(q.id_questao || '').toUpperCase();
+    var arquivosCorrespondentes = idUpper
+      ? arquivosDrive.filter(function (a) { return String(a.nome || '').toUpperCase().indexOf(idUpper) !== -1; })
+      : [];
+
+    var item = {
+      id_questao: q.id_questao,
+      disciplina: q.disciplina,
+      ano_etapa: q.ano_etapa,
+      descritor: q.descritor,
+      status_revisao: q.status_revisao,
+      tem_imagem: q.tem_imagem || 'NAO',
+      possui_url_imagem: Boolean(urlImg),
+      enunciado_resumo: en.replace(/\s+/g, ' ').slice(0, 140),
+      recortes_correspondentes: arquivosCorrespondentes.map(function (a) { return a.nome; })
+    };
+
+    if (exigeFig) {
+      faltasReais.push(item);
+    } else if (citaTab && temDadosTranscritos) {
+      tabelasTexto.push(item);
+    } else if (citaTab) {
+      faltasReais.push(item);
+    } else {
+      textoPuro++;
+    }
+  });
+
+  var resumo = {
+    ok: true,
+    total_questoes: questoes.length,
+    com_imagem: comImagem,
+    total_recortes_drive: arquivosDrive.length,
+    faltas_reais_count: faltasReais.length,
+    tabelas_quadros_texto_count: tabelasTexto.length,
+    texto_puro_count: textoPuro,
+    faltas_reais: faltasReais,
+    tabelas_quadros_texto: tabelasTexto,
+    executado_em: agoraISO_()
+  };
+
+  Logger.log('=== AUDITORIA DE IMAGENS ===');
+  Logger.log('Total: ' + resumo.total_questoes + ' | Com imagem: ' + comImagem + ' | Recortes_PNG: ' + arquivosDrive.length);
+  Logger.log('Faltas reais de imagem: ' + faltasReais.length + ' | Tabelas/quadros em texto: ' + tabelasTexto.length + ' | Texto puro: ' + textoPuro);
+  faltasReais.forEach(function (it) {
+    Logger.log('[FALTA] ' + it.id_questao + ' (' + it.status_revisao + ') ' + it.disciplina + ' ' + it.ano_etapa + ' -> ' + it.enunciado_resumo);
+  });
+  tabelasTexto.forEach(function (it) {
+    Logger.log('[TABELA/QUADRO] ' + it.id_questao + ' (' + it.status_revisao + ') -> ' + it.enunciado_resumo);
+  });
+
+  return resumo;
 }

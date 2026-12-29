@@ -94,6 +94,7 @@ body {
 .kpi-label { display: block; font-size: 0.8rem; color: var(--muted); }
 .kpi-value { font-size: 1.65rem; color: var(--primary); }
 .kpi-warn { color: var(--warn); }
+.kpi-danger { color: var(--danger); }
 .kpi-info { color: var(--info); }
 
 .tabs {
@@ -407,6 +408,303 @@ th { background: #f8fafc; color: var(--muted); font-weight: 700; }
   border-radius: 8px;
   font-size: 0.88rem;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  z-index: 999;
+  z-index: 1200;
 }
-.toast.hidden { display: none; }
+.hidden { display: none !important; }
+
+/* ==========================================================================
+   Aviso Inicial (estilo App-Gabarito) e Tela de Login
+   ========================================================================== */
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalCardIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.modal-boas-vindas {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(4px);
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+.modal-boas-vindas-card {
+  width: min(100%, 420px);
+  background: #ffffff;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  text-align: center;
+  animation: modalCardIn 0.24s ease-out;
+}
+
+.modal-boas-vindas-topo {
+  background: linear-gradient(135deg, #0f172a, #1e3a8a);
+  color: #ffffff;
+  padding: 26px 20px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.modal-boas-vindas-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.16);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+}
+
+.modal-boas-vindas-titulo {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+
+.modal-boas-vindas-corpo {
+  padding: 22px 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-boas-vindas-destaque {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: #1e3a8a;
+  line-height: 1.35;
+}
+
+.modal-boas-vindas-apoio {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.btn-lg {
+  padding: 11px 18px;
+  font-size: 0.96rem;
+  border-radius: 10px;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.auth-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: linear-gradient(160deg, #e2e8f0 0%, #f1f5f9 55%, #dbeafe 100%);
+}
+
+.auth-card {
+  width: min(100%, 440px);
+  background: #ffffff;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+}
+
+.auth-card-top {
+  padding: 22px 20px 18px;
+}
+
+.auth-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  opacity: 0.88;
+}
+
+.auth-body {
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.auth-status-banner {
+  margin-bottom: 0;
+  font-size: 0.83rem;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.password-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.password-wrap input {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-toggle-pass {
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--muted);
+  border-radius: 7px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-toggle-pass:hover {
+  background: #e2e8f0;
+  color: var(--text);
+}
+
+.auth-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.dev-fallback-box {
+  background: var(--warn-bg);
+  border: 1px solid #fcd34d;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dev-fallback-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.dev-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.auth-details {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #f8fafc;
+  padding: 8px 12px;
+}
+
+.auth-details summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.auth-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.credito-rodape {
+  margin: 4px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.01em;
+}
+
+.app-footer {
+  max-width: 1280px;
+  margin: 0 auto 24px;
+  padding: 12px 20px 0;
+}
+
+.user-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.user-pill.role-admin { background: #dbeafe; color: #1e3a8a; }
+.user-pill.role-professor { background: #dcfce7; color: #166534; }
+.user-pill.role-aluno { background: #f3e8ff; color: #6b21a8; }
+
+.q-alts li.selecionavel {
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.q-alts li.selecionavel:hover {
+  background: #f1f5f9;
+}
+
+.q-alts li.selecionada-aluno {
+  background: var(--info-bg);
+  border-color: #7dd3fc;
+  font-weight: 600;
+}
+
+.modal-wide {
+  max-width: 780px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.audit-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  font-size: 0.85rem;
+}
+
+.audit-item.falta {
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+
+.audit-item.tabela {
+  background: var(--info-bg);
+  border-color: #7dd3fc;
+}
