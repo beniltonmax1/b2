@@ -2,13 +2,14 @@
  * Banco_Simulados_SAEB_SAEPE - Google Apps Script (Web App + Planilha + Google Drive)
  *
  * Responsabilidades:
- * 1. Criar e manter as 6 abas obrigatórias:
+ * 1. Criar e manter as abas obrigatórias:
  *    - Fontes
  *    - Fontes_Descobertas
  *    - Descritores
  *    - Questoes
  *    - Simulados_Gerados
  *    - Log_Execucoes
+ *    - Usuarios (gerenciamento de perfis e senhas via planilha)
  * 2. Proteger todas as rotas HTTP (doGet/doPost) via API_TOKEN em Script Properties.
  * 3. Garantir Camada 4 de deduplicação com LockService (idempotência):
  *    - Não grava questão duplicada por hash_canonico;
@@ -28,6 +29,8 @@ var SESSION_TTL_SECONDS = 21600; // 6 horas
 var LOGIN_MAX_TENTATIVAS = 5;
 var LOGIN_BLOQUEIO_SECONDS = 600; // 10 minutos
 var AUTH_HASH_ROUNDS = 200;
+var AUTH_SHEET_CACHE_KEY = 'auth_users_sheet_cache_v1';
+var AUTH_SHEET_CACHE_TTL_SECONDS = 120;
 var PERFIS_VALIDOS = { admin: true, diretor: true, professor: true, aluno: true };
 
 var ABAS_SCHEMA = {
@@ -138,8 +141,315 @@ var ABAS_SCHEMA = {
     'simulados_regenerados',
     'erros',
     'detalhes_json'
+  ],
+  Usuarios: [
+    'usuario',
+    'nome',
+    'perfil',
+    'senha_plana_ou_nova',
+    'senha_hash',
+    'salt',
+    'ativo',
+    'atualizado_em'
   ]
 };
+
+/**
+ * Menu customizado exibido automaticamente ao abrir a planilha Google Sheets.
+ */
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('Simulados SAEB')
+    .addItem('Sincronizar senhas da aba Usuarios', 'sincronizarSenhasDaPlanilha')
+    .addSeparator()
+    .addItem('Criar / padronizar aba Usuarios', 'configurarAbaUsuarios')
+    .addToUi();
+}
+
+/**
+ * Cria ou padroniza a aba "Usuarios" na planilha e pré-popula linhas modelo
+ * (sem senhas reais no código) caso a aba ainda esteja vazia.
+ */
+function configurarAbaUsuarios() {
+  var ss = obterPlanilha_();
+  var cols = ABAS_SCHEMA.Usuarios;
+  var sheet = ss.getSheetByName('Usuarios');
+  if (!sheet) {
+    sheet = ss.insertSheet('Usuarios');
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, cols.length).setValues([cols]);
+    sheet.setFrozenRows(1);
+    var headerRange = sheet.getRange(1, 1, 1, cols.length);
+    headerRange.setFontWeight('bold');
+    headerRange.setBackground('#1e3a8a');
+    headerRange.setFontColor('#ffffff');
+  } else {
+    var lastCol = Math.max(sheet.getLastColumn(), cols.length);
+    var cabAtual = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (c) {
+      return String(c || '').trim();
+    });
+    var faltantes = cols.filter(function (c) { return cabAtual.indexOf(c) === -1; });
+    if (faltantes.length > 0) {
+      var colInicio = sheet.getLastColumn() + 1;
+      sheet.getRange(1, colInicio, 1, faltantes.length).setValues([faltantes]);
+      var novoHeader = sheet.getRange(1, colInicio, 1, faltantes.length);
+      novoHeader.setFontWeight('bold');
+      novoHeader.setBackground('#1e3a8a');
+      novoHeader.setFontColor('#ffffff');
+    }
+    sheet.setFrozenRows(1);
+  }
+
+  var modelosCriados = 0;
+  if (sheet.getLastRow() < 2) {
+    var modelos = [
+      ['admin', 'Administrador', 'admin', '', '', '', 'SIM', ''],
+      ['diretor', 'Diretor', 'diretor', '', '', '', 'SIM', ''],
+      ['professor', 'Professor', 'professor', '', '', '', 'SIM', ''],
+      ['aluno', 'Aluno', 'aluno', '', '', '', 'SIM', '']
+    ];
+    var cabMap = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    var linhas = modelos.map(function (m) {
+      var obj = {};
+      for (var i = 0; i < cols.length; i++) obj[cols[i]] = m[i];
+      return cabMap.map(function (colName) {
+        var k = String(colName || '').trim();
+        return obj[k] !== undefined ? obj[k] : '';
+      });
+    });
+    sheet.getRange(2, 1, linhas.length, cabMap.length).setValues(linhas);
+    modelosCriados = linhas.length;
+  }
+
+  try {
+    var cabFinal = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (c) {
+      return String(c || '').trim();
+    });
+    var colPerfil = cabFinal.indexOf('perfil') + 1;
+    var colAtivo = cabFinal.indexOf('ativo') + 1;
+    if (colPerfil > 0) {
+      var rulePerfil = SpreadsheetApp.newDataValidation()
+        .requireValueInList(['admin', 'diretor', 'professor', 'aluno'], true)
+        .setAllowInvalid(false)
+        .build();
+      sheet.getRange(2, colPerfil, 200, 1).setDataValidation(rulePerfil);
+    }
+    if (colAtivo > 0) {
+      var ruleAtivo = SpreadsheetApp.newDataValidation()
+        .requireValueInList(['SIM', 'NAO'], true)
+        .setAllowInvalid(false)
+        .build();
+      sheet.getRange(2, colAtivo, 200, 1).setDataValidation(ruleAtivo);
+    }
+  } catch (e) {
+    Logger.log('Aviso ao aplicar validação na aba Usuarios: ' + e);
+  }
+
+  invalidarCacheUsuariosAba_();
+  Logger.log('Aba Usuarios configurada. Linhas modelo criadas: ' + modelosCriados);
+  return { ok: true, aba: 'Usuarios', modelos_criados: modelosCriados };
+}
+
+function normalizarAtivoUsuario_(valor) {
+  var v = String(valor === undefined || valor === null ? '' : valor).trim().toUpperCase();
+  if (!v) return 'SIM';
+  if (v === 'NAO' || v === 'NÃO' || v === 'FALSE' || v === '0' || v === 'INATIVO' || v === 'N') {
+    return 'NAO';
+  }
+  return 'SIM';
+}
+
+function invalidarCacheUsuariosAba_() {
+  try {
+    CacheService.getScriptCache().remove(AUTH_SHEET_CACHE_KEY);
+  } catch (e) {
+    // Ignora falha de cache
+  }
+}
+
+/**
+ * Lê a aba "Usuarios", converte qualquer senha preenchida em "senha_plana_ou_nova"
+ * (mín. 6 caracteres) para hash SHA-256 + salt em "senha_hash"/"salt", apaga a senha
+ * em texto puro da célula e sincroniza AUTH_USERS_JSON + cache de login.
+ */
+function sincronizarSenhasDaPlanilha() {
+  var resultado = executarComLock_(function () {
+    configurarAbaUsuarios();
+    var sheet = obterPlanilha_().getSheetByName('Usuarios');
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) {
+      return { ok: true, senhas_atualizadas: 0, usuarios_ativos: 0, usuarios_inativos: 0, avisos: [] };
+    }
+
+    var valores = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var cab = valores[0].map(function (c) { return String(c || '').trim(); });
+    var idx = function (nome) { return cab.indexOf(nome); };
+    var cUser = idx('usuario');
+    var cNome = idx('nome');
+    var cPerfil = idx('perfil');
+    var cPlana = idx('senha_plana_ou_nova');
+    var cHash = idx('senha_hash');
+    var cSalt = idx('salt');
+    var cAtivo = idx('ativo');
+    var cAtu = idx('atualizado_em');
+
+    var authProps = lerUsuariosAuth_();
+    var agora = agoraISO_();
+    var senhasAtualizadas = 0;
+    var usuariosAtivos = 0;
+    var usuariosInativos = 0;
+    var avisos = [];
+
+    for (var r = 1; r < valores.length; r++) {
+      var linha = valores[r];
+      var rawUser = cUser >= 0 ? String(linha[cUser] || '').trim() : '';
+      var rawNome = cNome >= 0 ? String(linha[cNome] || '').trim() : '';
+      var rawPerfil = cPerfil >= 0 ? String(linha[cPerfil] || '').trim().toLowerCase() : '';
+      var rawPlana = cPlana >= 0 ? String(linha[cPlana] || '').trim() : '';
+      var rawHash = cHash >= 0 ? String(linha[cHash] || '').trim() : '';
+      var rawSalt = cSalt >= 0 ? String(linha[cSalt] || '').trim() : '';
+      var ativoNorm = normalizarAtivoUsuario_(cAtivo >= 0 ? linha[cAtivo] : 'SIM');
+      var rawAtu = cAtu >= 0 ? String(linha[cAtu] || '').trim() : '';
+
+      if (!rawUser && !rawNome && !rawPlana && !rawHash) {
+        continue;
+      }
+
+      var u = normalizarUsuario_(rawUser);
+      var numLinha = r + 1;
+      if (!u || u.length < 3) {
+        avisos.push('Linha ' + numLinha + ': usuário inválido (mín. 3 caracteres).');
+        continue;
+      }
+      if (!PERFIS_VALIDOS[rawPerfil]) {
+        avisos.push('Linha ' + numLinha + ' (' + u + '): perfil inválido ("' + rawPerfil + '"). Use admin, diretor, professor ou aluno.');
+        continue;
+      }
+
+      if (rawPlana) {
+        if (rawPlana.length < 6) {
+          avisos.push('Linha ' + numLinha + ' (' + u + '): senha deve ter no mínimo 6 caracteres (não alterada).');
+        } else {
+          rawSalt = Utilities.getUuid().replace(/-/g, '');
+          rawHash = gerarHashSenha_(rawPlana, rawSalt, AUTH_HASH_ROUNDS);
+          rawAtu = agora;
+          if (cPlana >= 0) sheet.getRange(numLinha, cPlana + 1).setValue('');
+          if (cHash >= 0) sheet.getRange(numLinha, cHash + 1).setValue(rawHash);
+          if (cSalt >= 0) sheet.getRange(numLinha, cSalt + 1).setValue(rawSalt);
+          if (cAtivo >= 0) sheet.getRange(numLinha, cAtivo + 1).setValue(ativoNorm);
+          if (cAtu >= 0) sheet.getRange(numLinha, cAtu + 1).setValue(rawAtu);
+          senhasAtualizadas++;
+        }
+      }
+
+      if (ativoNorm === 'NAO') {
+        if (authProps[u]) {
+          delete authProps[u];
+        }
+        usuariosInativos++;
+        continue;
+      }
+
+      if (rawHash && rawSalt) {
+        authProps[u] = {
+          usuario: u,
+          nome: rawNome || u,
+          perfil: rawPerfil,
+          salt: rawSalt,
+          hash: rawHash,
+          rounds: AUTH_HASH_ROUNDS,
+          atualizado_em: rawAtu || agora
+        };
+        usuariosAtivos++;
+      } else if (authProps[u] && authProps[u].hash && authProps[u].salt) {
+        // Mantém fallback já existente em AUTH_USERS_JSON até que uma nova senha seja definida na aba
+        usuariosAtivos++;
+      }
+    }
+
+    salvarUsuariosAuth_(authProps);
+    invalidarCacheUsuariosAba_();
+
+    return {
+      ok: true,
+      senhas_atualizadas: senhasAtualizadas,
+      usuarios_ativos: usuariosAtivos,
+      usuarios_inativos: usuariosInativos,
+      avisos: avisos
+    };
+  });
+
+  Logger.log('Sincronização de senhas concluída: ' + JSON.stringify(resultado));
+  try {
+    var ui = SpreadsheetApp.getUi();
+    var msg = 'Sincronização concluída!\n\n' +
+      '• Senhas convertidas em hash e limpas da planilha: ' + resultado.senhas_atualizadas + '\n' +
+      '• Usuários ativos prontos para login: ' + resultado.usuarios_ativos + '\n' +
+      '• Usuários inativos bloqueados: ' + resultado.usuarios_inativos;
+    if (resultado.avisos && resultado.avisos.length) {
+      msg += '\n\nAvisos:\n- ' + resultado.avisos.join('\n- ');
+    }
+    ui.alert('Simulados SAEB — Usuários', msg, ui.ButtonSet.OK);
+  } catch (e) {
+    // Execução fora da UI da planilha (editor/trigger)
+  }
+
+  return resultado;
+}
+
+function lerUsuariosDaAbaComCache_() {
+  var cache = CacheService.getScriptCache();
+  try {
+    var cached = cache.get(AUTH_SHEET_CACHE_KEY);
+    if (cached) {
+      var parsedCache = JSON.parse(cached);
+      if (parsedCache && typeof parsedCache === 'object') {
+        return parsedCache;
+      }
+    }
+  } catch (e) {
+    // Recarrega da planilha
+  }
+
+  var mapa = {};
+  try {
+    var ss = obterPlanilha_();
+    var sheet = ss.getSheetByName('Usuarios');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return mapa;
+    }
+    var linhas = lerAbaComoObjetos_('Usuarios');
+    linhas.forEach(function (row) {
+      var u = normalizarUsuario_(row.usuario);
+      var p = String(row.perfil || '').trim().toLowerCase();
+      if (!u || !PERFIS_VALIDOS[p]) return;
+      var ativo = normalizarAtivoUsuario_(row.ativo) === 'SIM';
+      var hash = String(row.senha_hash || '').trim();
+      var salt = String(row.salt || '').trim();
+      mapa[u] = {
+        usuario: u,
+        nome: String(row.nome || u).trim(),
+        perfil: p,
+        salt: salt,
+        hash: hash,
+        rounds: AUTH_HASH_ROUNDS,
+        ativo: ativo,
+        atualizado_em: String(row.atualizado_em || '')
+      };
+    });
+    try {
+      cache.put(AUTH_SHEET_CACHE_KEY, JSON.stringify(mapa), AUTH_SHEET_CACHE_TTL_SECONDS);
+    } catch (eCache) {
+      // Cache opcional
+    }
+  } catch (eSheet) {
+    Logger.log('Aviso ao ler aba Usuarios: ' + eSheet);
+  }
+  return mapa;
+}
 
 /**
  * Execute esta função UMA VEZ no editor do Apps Script para criar as 6 abas,
@@ -172,6 +482,9 @@ function setupPlanilha() {
       ss.deleteSheet(s);
     }
   });
+
+  // Garante a aba Usuarios padronizada com linhas modelo se ainda estiver vazia
+  configurarAbaUsuarios();
 
   var pastas = garantirPastasDrive_();
   Logger.log('Planilha configurada com sucesso: ' + ss.getUrl());
@@ -363,6 +676,7 @@ function configurarUsuario(usuario, senha, perfil, nomeExibicao) {
     atualizado_em: agoraISO_()
   };
   salvarUsuariosAuth_(usuarios);
+  invalidarCacheUsuariosAba_();
   Logger.log('Usuário configurado com sucesso: ' + u + ' (perfil: ' + p + ')');
   return { ok: true, usuario: u, perfil: p, nome: usuarios[u].nome };
 }
@@ -439,8 +753,25 @@ function autenticarLogin_(payload) {
     return { ok: false, error: 'Muitas tentativas inválidas. Aguarde alguns minutos e tente novamente.' };
   }
 
-  var usuarios = lerUsuariosAuth_();
-  var registro = usuarios[usuario];
+  var usuariosAba = lerUsuariosDaAbaComCache_();
+  var registroAba = usuariosAba[usuario];
+  var registro = null;
+
+  if (registroAba) {
+    if (!registroAba.ativo) {
+      return { ok: false, error: 'Usuário inativo. Contate o administrador.' };
+    }
+    if (registroAba.salt && registroAba.hash) {
+      registro = registroAba;
+    }
+  }
+
+  // Fallback para AUTH_USERS_JSON caso o usuário não tenha hash gravado na aba Usuarios
+  if (!registro) {
+    var usuariosProps = lerUsuariosAuth_();
+    registro = usuariosProps[usuario];
+  }
+
   var valido = false;
   if (registro && registro.salt && registro.hash && PERFIS_VALIDOS[registro.perfil]) {
     var hashCalculado = gerarHashSenha_(senha, registro.salt, registro.rounds || AUTH_HASH_ROUNDS);

@@ -144,6 +144,11 @@ Configure em **Settings → Secrets and variables → Actions** no repositório 
    - **Quem pode acessar**: *Qualquer pessoa* (todas as rotas exigem `API_TOKEN`).
 6. Copie a URL gerada e cadastre `APPS_SCRIPT_URL` e `APPS_SCRIPT_TOKEN` nos GitHub Secrets.
 
+#### Gerenciamento de usuários e senhas (aba `Usuarios`)
+- Execute `configurarAbaUsuarios` (ou pelo menu **Simulados SAEB → Criar / padronizar aba Usuarios**) para criar a aba `Usuarios` com linhas modelo para `admin`, `diretor`, `professor` e `aluno`.
+- Para cadastrar um usuário ou trocar uma senha, preencha `senha_plana_ou_nova` (mín. 6 caracteres) na aba `Usuarios` e clique em **Simulados SAEB → Sincronizar senhas da aba Usuarios**.
+- O script gera automaticamente o hash SHA-256 com `salt` em `senha_hash`/`salt`, apaga a senha em texto puro da célula e mantém o login do PWA atualizado sem usar *Script Properties*.
+
 ### 2. GitHub Pages (PWA `/webapp`)
 1. No repositório GitHub **`b2`**, vá em **Settings → Pages → Source** e escolha **GitHub Actions**.
 2. Ao fazer push na branch `main`, o workflow `.github/workflows/pages.yml` publica o PWA automaticamente em `https://<SEU_USUARIO>.github.io/b2/`.
