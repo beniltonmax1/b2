@@ -300,6 +300,39 @@ textarea {
   margin-top: 6px;
 }
 
+.q-img-status {
+  padding: 20px 10px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.q-img-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.82rem;
+}
+
+.q-img-fallback-msg {
+  color: var(--text);
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+
+.q-img-fallback-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 2px;
+}
+
 .q-actions {
   display: flex;
   flex-wrap: wrap;

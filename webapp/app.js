@@ -9,6 +9,11 @@
 
 const STORAGE_KEY = 'saeb_saepe_pwa_config_v1';
 
+// Cache em memória por sessão para imagens privadas carregadas via Apps Script
+const imageCache = new Map();
+const imageInFlight = new Map();
+const IMG_CONCORRENCIA_MAX = 4;
+
 const state = {
   config: carregarConfig(),
   descritores: [],
@@ -153,6 +158,144 @@ function escapeHtml(s) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// ---------------------------------------------------------------------------
+// Proxy autenticado de imagens do Google Drive (via Apps Script)
+// ---------------------------------------------------------------------------
+function extrairIdGoogleDriveJS(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'drive.google.com' || host === 'docs.google.com') {
+    const matchPath = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+    if (matchPath) return matchPath[1];
+    const idParam = parsed.searchParams.get('id');
+    if (idParam && /^[a-zA-Z0-9_-]{10,}$/.test(idParam)) return idParam;
+  }
+  if (host === 'lh3.googleusercontent.com') {
+    const matchLh = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+    if (matchLh) return matchLh[1];
+  }
+  return null;
+}
+
+async function buscarImagemDriveAutenticada(fileId) {
+  if (imageCache.has(fileId)) {
+    return imageCache.get(fileId);
+  }
+  if (imageInFlight.has(fileId)) {
+    return imageInFlight.get(fileId);
+  }
+
+  const promessa = (async () => {
+    if (!state.config.appsUrl || !state.config.appsToken) {
+      throw new Error('Configure a URL e o API_TOKEN do Apps Script para carregar imagens privadas.');
+    }
+    const data = await apiAppsGet('imagem', { id: fileId });
+    const mime = String(data.mime_type || 'image/png').toLowerCase().split(';')[0].trim();
+    const mimesValidos = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+    if (!mimesValidos.has(mime)) {
+      throw new Error(`Tipo MIME de imagem inválido (${mime || 'desconhecido'}).`);
+    }
+    let dataUrl = '';
+    if (data.data_url && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(String(data.data_url))) {
+      dataUrl = String(data.data_url);
+    } else if (data.conteudo_base64) {
+      dataUrl = `data:${mime};base64,${data.conteudo_base64}`;
+    } else {
+      throw new Error('Resposta do Apps Script sem dados de imagem.');
+    }
+    imageCache.set(fileId, dataUrl);
+    return dataUrl;
+  })();
+
+  imageInFlight.set(fileId, promessa);
+  try {
+    return await promessa;
+  } finally {
+    imageInFlight.delete(fileId);
+  }
+}
+
+function renderFallbackImagem(slot, mensagem, urlOriginal, onRetry) {
+  const linkDrive = urlOriginal
+    ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(urlOriginal)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>`
+    : '';
+  const btnRetry = onRetry
+    ? '<button type="button" class="btn btn-secondary btn-sm btn-retry-img">Tentar novamente</button>'
+    : '';
+  slot.className = 'q-img-fallback';
+  slot.innerHTML = `
+    <strong>Imagem indisponível</strong>
+    <span class="q-img-fallback-msg">${escapeHtml(mensagem)}</span>
+    <div class="q-img-fallback-actions">${btnRetry}${linkDrive}</div>
+  `;
+  if (onRetry) {
+    slot.querySelector('.btn-retry-img').addEventListener('click', onRetry);
+  }
+}
+
+async function carregarFiguraDrive(fig) {
+  const fileId = fig.dataset.driveId;
+  const qid = fig.dataset.qid || '';
+  const urlOriginal = fig.dataset.originalUrl || '';
+  const slot = fig.querySelector('.q-img-slot');
+  if (!fileId || !slot || !fig.isConnected) return;
+
+  slot.className = 'q-img-slot q-img-status';
+  slot.textContent = 'Carregando imagem privada do Drive...';
+
+  try {
+    const dataUrl = await buscarImagemDriveAutenticada(fileId);
+    if (!fig.isConnected) return;
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = `Recorte PNG da questão ${qid}`;
+    img.addEventListener('error', () => {
+      imageCache.delete(fileId);
+      const fb = document.createElement('div');
+      fb.className = 'q-img-slot';
+      img.replaceWith(fb);
+      renderFallbackImagem(fb, 'Não foi possível decodificar a imagem recebida.', urlOriginal, () => carregarFiguraDrive(fig));
+    });
+    slot.replaceWith(img);
+  } catch (err) {
+    if (!fig.isConnected) return;
+    renderFallbackImagem(
+      slot,
+      err && err.message ? err.message : 'Falha ao carregar imagem via Apps Script.',
+      urlOriginal,
+      () => carregarFiguraDrive(fig)
+    );
+    slot.classList.add('q-img-slot');
+  }
+}
+
+function carregarImagensDriveVisiveis(container) {
+  const pendentes = [...container.querySelectorAll('.q-figure[data-drive-id]')].filter(
+    (fig) => fig.querySelector('.q-img-slot')
+  );
+  if (!pendentes.length) return;
+
+  let indice = 0;
+  const executarWorker = async () => {
+    while (indice < pendentes.length) {
+      const atual = pendentes[indice++];
+      if (!atual.isConnected) continue;
+      await carregarFiguraDrive(atual);
+    }
+  };
+  const workers = Math.min(IMG_CONCORRENCIA_MAX, pendentes.length);
+  for (let i = 0; i < workers; i++) {
+    executarWorker();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +493,7 @@ function renderQuestoes() {
       : q.status_revisao === 'Rejeitada' ? 'badge-red' : 'badge-warn';
 
     const temImg = Boolean(q.url_imagem);
+    const driveFileId = temImg ? extrairIdGoogleDriveJS(q.url_imagem) : null;
     const alts = [
       ['A', q.alt_a], ['B', q.alt_b], ['C', q.alt_c], ['D', q.alt_d], ['E', q.alt_e]
     ].filter(([, txt]) => String(txt || '').trim());
@@ -359,12 +503,29 @@ function renderQuestoes() {
       return `<li class="${cor}"><strong>(${l})</strong> ${escapeHtml(txt)}</li>`;
     }).join('');
 
-    const figHtml = temImg ? `
-      <figure class="q-figure">
-        <img src="${escapeHtml(q.url_imagem)}" alt="Recorte PNG da questão ${escapeHtml(q.id_questao)}" loading="lazy">
-        <figcaption>Recorte PNG original • dHash: <code>${escapeHtml(q.dhash_imagem || '—')}</code></figcaption>
+    let figHtml = '';
+    if (temImg) {
+      const dhashTxt = escapeHtml(q.dhash_imagem || '—');
+      if (driveFileId) {
+        const cachedSrc = imageCache.get(driveFileId);
+        const conteudoImg = cachedSrc
+          ? `<img src="${cachedSrc}" alt="Recorte PNG da questão ${escapeHtml(q.id_questao)}" loading="lazy">`
+          : `<div class="q-img-slot q-img-status">Aguardando imagem privada do Drive...</div>`;
+        figHtml = `
+      <figure class="q-figure" data-drive-id="${escapeHtml(driveFileId)}" data-qid="${escapeHtml(q.id_questao)}" data-original-url="${escapeHtml(q.url_imagem)}">
+        ${conteudoImg}
+        <figcaption>Recorte PNG original • dHash: <code>${dhashTxt}</code></figcaption>
       </figure>
-    ` : '';
+    `;
+      } else {
+        figHtml = `
+      <figure class="q-figure" data-qid="${escapeHtml(q.id_questao)}" data-original-url="${escapeHtml(q.url_imagem)}">
+        <img src="${escapeHtml(q.url_imagem)}" alt="Recorte PNG da questão ${escapeHtml(q.id_questao)}" loading="lazy">
+        <figcaption>Recorte PNG original • dHash: <code>${dhashTxt}</code></figcaption>
+      </figure>
+    `;
+      }
+    }
 
     return `
       <article class="question-card" data-qid="${escapeHtml(q.id_questao)}">
@@ -420,6 +581,19 @@ function renderQuestoes() {
       atualizarQuestao(qid, lerEdicao())
     );
   });
+
+  // Fallback legível para imagens externas/diretas que falharem
+  cont.querySelectorAll('.q-figure:not([data-drive-id]) img').forEach((img) => {
+    const fig = img.closest('.q-figure');
+    img.addEventListener('error', () => {
+      if (!fig) return;
+      const fb = document.createElement('div');
+      img.replaceWith(fb);
+      renderFallbackImagem(fb, 'Não foi possível carregar a imagem.', fig.dataset.originalUrl || '', null);
+    });
+  });
+
+  carregarImagensDriveVisiveis(cont);
 }
 
 async function atualizarQuestao(idQuestao, alteracoes) {
@@ -770,6 +944,7 @@ function init() {
       ghBranch: document.getElementById('cfgGhBranch').value.trim() || 'main',
       ghToken: document.getElementById('cfgGhToken').value.trim()
     });
+    imageCache.clear();
     modal.close();
     sincronizarDados();
   });

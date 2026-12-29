@@ -393,6 +393,9 @@ function doGet(e) {
       case 'baixar_arquivo_drive':
         return respostaJSON_(baixarArquivoDriveBase64_(params.file_id));
 
+      case 'imagem':
+        return respostaJSON_(obterImagemDriveBase64_(params.id || params.file_id));
+
       default:
         return respostaJSON_({ ok: false, error: 'Ação GET desconhecida: ' + action });
     }
@@ -949,6 +952,100 @@ function baixarArquivoDriveBase64_(fileId) {
     file_id: fileId,
     nome: file.getName(),
     conteudo_base64: Utilities.base64Encode(bytes)
+  };
+}
+
+function detectarMimePorMagicBytes_(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  var b = function (i) { return bytes[i] & 0xFF; };
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (bytes.length >= 8 &&
+      b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4E && b(3) === 0x47 &&
+      b(4) === 0x0D && b(5) === 0x0A && b(6) === 0x1A && b(7) === 0x0A) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (b(0) === 0xFF && b(1) === 0xD8 && b(2) === 0xFF) {
+    return 'image/jpeg';
+  }
+  // GIF: 47 49 46 38 (GIF8)
+  if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x38) {
+    return 'image/gif';
+  }
+  // WEBP: RIFF....WEBP
+  if (bytes.length >= 12 &&
+      b(0) === 0x52 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x46 &&
+      b(8) === 0x57 && b(9) === 0x45 && b(10) === 0x42 && b(11) === 0x50) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+/**
+ * Proxy autenticado de imagem para o PWA: valida ID do Drive, MIME type e
+ * magic bytes antes de retornar base64/JSON (sem tornar a pasta pública).
+ */
+function obterImagemDriveBase64_(fileId) {
+  var id = String(fileId || '').trim();
+  if (!id || !/^[a-zA-Z0-9_-]{10,}$/.test(id)) {
+    return { ok: false, error: 'Parâmetro id de arquivo do Drive inválido ou ausente.' };
+  }
+
+  var MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+  var MIMES_PERMITIDOS = {
+    'image/png': true,
+    'image/jpeg': true,
+    'image/jpg': true,
+    'image/gif': true,
+    'image/webp': true,
+    'application/octet-stream': true
+  };
+
+  var file;
+  try {
+    file = DriveApp.getFileById(id);
+  } catch (e) {
+    return { ok: false, error: 'Imagem não encontrada ou sem permissão no Drive.' };
+  }
+
+  if (file.isTrashed()) {
+    return { ok: false, error: 'O arquivo informado está na lixeira do Drive.' };
+  }
+
+  var blob = file.getBlob();
+  var mimeInformado = String(blob.getContentType() || file.getMimeType() || '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim();
+
+  if (!MIMES_PERMITIDOS[mimeInformado]) {
+    return { ok: false, error: 'Arquivo não é uma imagem permitida (' + (mimeInformado || 'desconhecido') + ').' };
+  }
+
+  var bytes = blob.getBytes();
+  if (!bytes || bytes.length === 0) {
+    return { ok: false, error: 'Arquivo de imagem vazio.' };
+  }
+  if (bytes.length > MAX_BYTES) {
+    return { ok: false, error: 'Imagem excede o limite de 5 MB para proxy.' };
+  }
+
+  var mimeDetectado = detectarMimePorMagicBytes_(bytes);
+  if (!mimeDetectado) {
+    return { ok: false, error: 'Conteúdo do arquivo não corresponde a uma imagem válida (PNG/JPEG/GIF/WEBP).' };
+  }
+
+  var base64 = Utilities.base64Encode(bytes);
+  return {
+    ok: true,
+    id: id,
+    file_id: id,
+    nome: file.getName(),
+    mime_type: mimeDetectado,
+    tamanho_bytes: bytes.length,
+    conteudo_base64: base64,
+    data_url: 'data:' + mimeDetectado + ';base64,' + base64
   };
 }
 
