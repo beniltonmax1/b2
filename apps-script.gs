@@ -1836,8 +1836,8 @@ function auditarQuestoesSemImagem() {
     Logger.log('Aviso ao listar Recortes_PNG: ' + e);
   }
 
-  var reFigEstrita = /(figura|imagem|gr[aá]fico|tirinha|charge|quadrinhos?|ilustra[cç][aã]o|fotografia|foto\b|mapa\b|planta baixa|desenho|cartaz|an[uú]ncio|esquema|diagrama|reta num[eé]rica|plano cartesiano|malha quadriculada|rel[oó]gio|balan[cç]a|term[oô]metro|infogr[aá]fico|bandeira|s[oó]lido geom[eé]trico|pol[ií]gono|tri[aâ]ngulo|circunfer[eê]ncia|logotipo|placa\b|etiqueta|r[oó]tulo|embalagem|p[oô]ster)/i;
-  var reTabelaQuadro = /(tabela|quadro|grade|agenda|calend[aá]rio|card[aá]pio|hor[aá]rio|lista de pre[cç]os)/i;
+  var reFigEstrita = /\b(figuras?|imagem|gr[aá]ficos?|tirinhas?|charges?|quadrinhos?|ilustra[cç][aã]o|fotografia|foto|mapa|planta baixa|desenho|cartaz|an[uú]ncio|esquema|diagrama|reta num[eé]rica|plano cartesiano|malha quadriculada|rel[oó]gio|balan[cç]a|term[oô]metro|infogr[aá]fico|bandeira|s[oó]lidos? geom[eé]tricos?|pol[ií]gonos?|tri[aâ]ngulos?|circunfer[eê]ncia|logotipo|placa|etiqueta|r[oó]tulo|embalagem|p[oô]ster)\b/i;
+  var reTabelaQuadro = /\b(tabelas?|quadros?|grade|agenda|calend[aá]rio|card[aá]pio|hor[aá]rio|lista de pre[cç]os)\b/i;
 
   var faltasReais = [];
   var tabelasTexto = [];
@@ -1853,8 +1853,15 @@ function auditarQuestoesSemImagem() {
     }
 
     var en = String(q.enunciado || '').trim();
-    var exigeFig = reFigEstrita.test(en);
-    var citaTab = reTabelaQuadro.test(en);
+    // Remove URLs, nomes de autores literários e expressões não-visuais antes de testar as regexes
+    var enAuditavel = en
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/\b(?:manuel|pedro)\s+bandeira\b/gi, ' ')
+      .replace(/\bbandeira,\s*(?:manuel|pedro)\b/gi, ' ')
+      .replace(/\bfiguras?\s+de\s+linguagem\b/gi, ' ')
+      .replace(/\bdesenhos?\s+animados?\b/gi, ' ');
+    var exigeFig = reFigEstrita.test(enAuditavel);
+    var citaTab = reTabelaQuadro.test(enAuditavel);
     var linhas = en.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     var temDadosTranscritos = (en.indexOf('|') !== -1) ||
       (en.match(/\d+/g) || []).length >= 2 ||
