@@ -753,6 +753,35 @@ th { background: #f8fafc; color: var(--muted); font-weight: 700; }
   font-size: 0.8rem;
 }
 
+.google-account-bar {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.google-account-bar.vinculada {
+  background: var(--success-bg);
+  border-color: #86efac;
+}
+
+.google-account-bar.bloqueada {
+  background: var(--danger-bg);
+  border-color: #fca5a5;
+}
+
+.google-account-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .sim-status-box {
   margin-top: 10px;
   padding: 10px 12px;

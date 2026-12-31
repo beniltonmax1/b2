@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e3a8a">
+  <meta name="google-oauth-client-id" content="">
   <title>Banco de Simulados SAEB / SAEPE</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./styles.css">
@@ -262,6 +263,17 @@
                     Criar nas Apresentações Google
                   </button>
                 </div>
+                <div id="googleAccountBar" class="google-account-bar">
+                  <span id="googleAccountText" class="muted">Conta Google ainda não vinculada nesta sessão.</span>
+                  <div class="google-account-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnVincularGoogle">
+                      Vincular conta Google
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm hidden" id="btnDesvincularGoogle">
+                      Desvincular
+                    </button>
+                  </div>
+                </div>
                 <p class="muted sim-privacy-note">
                   Os arquivos criados no Documentos Google e nas Apresentações Google são salvos exclusivamente no Google Drive da sua própria conta Google.
                 </p>
@@ -318,6 +330,48 @@
                 </tr>
               </thead>
               <tbody id="tbodyLogs"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 16px;" data-roles="admin">
+          <div class="q-top" style="margin-bottom: 12px;">
+            <h2 style="margin:0;">Vínculos e Exportações Google (<code>Vinculos_Google</code>)</h2>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnAtualizarVinculosGoogle">Atualizar lista</button>
+          </div>
+          <p class="muted" style="margin-bottom: 12px;">
+            Professores vinculam a própria conta Google automaticamente. O administrador pode bloquear ou desbloquear o acesso de exportação a qualquer momento.
+          </p>
+          <form id="formBloquearVinculoManual" class="filters-bar" style="margin-bottom: 12px;">
+            <div class="field">
+              <label for="inpVinculoUsuario">Usuário do sistema</label>
+              <input type="text" id="inpVinculoUsuario" placeholder="Ex.: professor1">
+            </div>
+            <div class="field">
+              <label for="inpVinculoEmail">E-mail Google (opcional)</label>
+              <input type="text" id="inpVinculoEmail" placeholder="prof@gmail.com">
+            </div>
+            <div class="field">
+              <button type="button" class="btn btn-danger btn-sm" id="btnBloquearVinculoManual">Bloquear acesso</button>
+            </div>
+            <div class="field">
+              <button type="button" class="btn btn-success btn-sm" id="btnDesbloquearVinculoManual">Desbloquear acesso</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Usuário</th>
+                  <th>Perfil</th>
+                  <th>Conta Google</th>
+                  <th>Exportações</th>
+                  <th>Última Ação</th>
+                  <th>Status</th>
+                  <th>Controle</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyVinculosGoogle"></tbody>
             </table>
           </div>
         </div>

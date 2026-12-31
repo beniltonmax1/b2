@@ -13,7 +13,10 @@
 const STORAGE_KEY = 'saeb_saepe_pwa_config_v1';
 const SESSION_KEY = 'saeb_saepe_pwa_session_v1';
 const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw00SPx1fCVtFcEnQRmqd-Uvp-4M-nIUXeFWKOgIQqs5DurHflU1vaNzXuskdffQUT4/exec';
-const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+// Fallback configurável no frontend caso GOOGLE_OAUTH_CLIENT_ID não esteja no Apps Script
+const DEFAULT_GOOGLE_OAUTH_CLIENT_ID = '';
+const GOOGLE_OAUTH_SCOPES = 'https://www.googleapis.com/auth/drive.file openid email';
+const RE_GOOGLE_CLIENT_ID = /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/;
 const GOOGLE_OAUTH_TIMEOUT_MS = 120000;
 
 // Cache em memória por sessão para imagens privadas carregadas via Apps Script
@@ -26,6 +29,8 @@ const googleOAuthState = {
   accessToken: '',
   expiraEm: 0,
   clientIdAtivo: '',
+  email: '',
+  sub: '',
   emAndamento: false
 };
 
@@ -44,6 +49,8 @@ const state = {
   config: carregarConfig(),
   sessao: carregarSessao(),
   googleOAuthClientId: '',
+  googleExportBloqueado: false,
+  vinculosGoogle: { resumo_usuarios: [], registros: [] },
   descritores: [],
   questoes: [],
   fontesDescobertas: [],
@@ -641,7 +648,10 @@ async function apiAppsGet(action, params = {}) {
     if (data.code === 'SESSION_EXPIRED') {
       encerrarSessaoLocal('Sessão expirada. Faça login novamente.');
     }
-    throw new Error(data.error || 'Erro desconhecido no Apps Script');
+    const err = new Error(data.error || 'Erro desconhecido no Apps Script');
+    err.code = data.code || '';
+    err.bloqueado = Boolean(data.bloqueado);
+    throw err;
   }
   return data;
 }
@@ -660,7 +670,10 @@ async function apiAppsPost(action, payload = {}, semCredenciais = false) {
     if (!semCredenciais && data.code === 'SESSION_EXPIRED') {
       encerrarSessaoLocal('Sessão expirada. Faça login novamente.');
     }
-    throw new Error(data.error || 'Erro desconhecido no Apps Script');
+    const err = new Error(data.error || 'Erro desconhecido no Apps Script');
+    err.code = data.code || '';
+    err.bloqueado = Boolean(data.bloqueado);
+    throw err;
   }
   return data;
 }
@@ -831,6 +844,8 @@ function limparTokenGoogleOAuth(revogar = false) {
   googleOAuthState.accessToken = '';
   googleOAuthState.expiraEm = 0;
   googleOAuthState.clientIdAtivo = '';
+  googleOAuthState.email = '';
+  googleOAuthState.sub = '';
   if (revogar && tokenAnterior && window.google && window.google.accounts && window.google.accounts.oauth2) {
     try {
       window.google.accounts.oauth2.revoke(tokenAnterior, () => {});
@@ -838,6 +853,7 @@ function limparTokenGoogleOAuth(revogar = false) {
       // Ignora erro de revogação best-effort
     }
   }
+  renderBarraContaGoogle();
 }
 
 function encerrarSessaoLocal(aviso = '') {
@@ -845,6 +861,8 @@ function encerrarSessaoLocal(aviso = '') {
   salvarSessao(null);
   imageCache.clear();
   state.googleOAuthClientId = '';
+  state.googleExportBloqueado = false;
+  state.vinculosGoogle = { resumo_usuarios: [], registros: [] };
   state.respostasAluno.clear();
   state.descritores = [];
   state.questoes = [];
@@ -899,11 +917,18 @@ async function sincronizarDados() {
     const data = await apiAppsGet('bootstrap_pwa');
     state.modoDemo = false;
     state.googleOAuthClientId = String(data.google_oauth_client_id || '').trim();
+    state.googleExportBloqueado = Boolean(data.google_export_bloqueado);
+    if (state.googleExportBloqueado) {
+      limparTokenGoogleOAuth(true);
+    }
     state.descritores = data.descritores || [];
     state.questoes = sanitizarQuestoesParaPerfil(data.questoes || [], perfil);
     state.fontesDescobertas = ehAdmin() ? (data.fontes_descobertas || []) : [];
     state.simulados = sanitizarSimuladosParaPerfil(data.simulados || [], perfil);
     state.logs = ehAdmin() ? (data.logs || []) : [];
+    state.vinculosGoogle = ehAdmin() && data.vinculos_google
+      ? data.vinculos_google
+      : { resumo_usuarios: [], registros: [] };
     pill.textContent = 'Conectado à Planilha';
     pill.className = 'status-pill status-ok';
     renderizarTudo();
@@ -928,6 +953,7 @@ function renderizarTudo() {
   if (ehAdmin() || ehDiretor() || ehProfessor()) {
     renderSeletorDescritores();
     renderPreviewSimulado();
+    renderBarraContaGoogle();
   }
   renderHistorico();
 }
@@ -1500,10 +1526,52 @@ function mostrarStatusSimulado(tipo, mensagem, acoesHtml = '') {
 
 function definirBotoesSimuladoOcupados(ocupado) {
   state.simuladoExportEmAndamento = ocupado;
-  ['btnAbrirNoApp', 'btnBaixarPdf', 'btnCriarGoogleDocs', 'btnCriarGoogleSlides'].forEach((id) => {
+  ['btnAbrirNoApp', 'btnBaixarPdf', 'btnCriarGoogleDocs', 'btnCriarGoogleSlides', 'btnVincularGoogle', 'btnDesvincularGoogle'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = ocupado;
   });
+}
+
+function temTokenGoogleAtivo() {
+  const clientId = obterGoogleOAuthClientId();
+  return Boolean(
+    clientId &&
+    googleOAuthState.accessToken &&
+    googleOAuthState.clientIdAtivo === clientId &&
+    Date.now() < googleOAuthState.expiraEm
+  );
+}
+
+function renderBarraContaGoogle() {
+  const bar = document.getElementById('googleAccountBar');
+  const txt = document.getElementById('googleAccountText');
+  const btnVinc = document.getElementById('btnVincularGoogle');
+  const btnDesv = document.getElementById('btnDesvincularGoogle');
+  if (!bar || !txt || !btnVinc || !btnDesv) return;
+
+  bar.classList.remove('vinculada', 'bloqueada');
+
+  if (state.googleExportBloqueado) {
+    bar.classList.add('bloqueada');
+    txt.textContent = 'Exportação Google bloqueada pelo administrador. Use "Abrir no Aplicativo" ou "Baixar PDF".';
+    btnVinc.textContent = 'Tentar novamente';
+    btnDesv.classList.add('hidden');
+    return;
+  }
+
+  if (temTokenGoogleAtivo()) {
+    bar.classList.add('vinculada');
+    txt.textContent = googleOAuthState.email
+      ? `Conta Google vinculada: ${googleOAuthState.email}`
+      : 'Conta Google vinculada nesta sessão.';
+    btnVinc.textContent = 'Trocar conta Google';
+    btnDesv.classList.remove('hidden');
+    return;
+  }
+
+  txt.textContent = 'Vincule sua própria conta Google para criar no Documentos ou Apresentações Google (sem aprovação prévia).';
+  btnVinc.textContent = 'Vincular conta Google';
+  btnDesv.classList.add('hidden');
 }
 
 function medirImagemDataUrl(dataUrl) {
@@ -1704,11 +1772,33 @@ async function baixarPdfLocal() {
   }
 }
 
+function validarGoogleClientId(valor) {
+  const v = String(valor || '').trim();
+  return RE_GOOGLE_CLIENT_ID.test(v) ? v : '';
+}
+
 function obterGoogleOAuthClientId() {
-  if (state.googleOAuthClientId) return state.googleOAuthClientId;
-  if (ehAdmin() && state.config && state.config.googleClientId) {
-    return String(state.config.googleClientId).trim();
-  }
+  // 1. Configurado no backend (Apps Script PropertiesService: GOOGLE_OAUTH_CLIENT_ID)
+  const doBackend = validarGoogleClientId(state.googleOAuthClientId);
+  if (doBackend) return doBackend;
+
+  // 2. Fallback configurável global no frontend (window.GOOGLE_OAUTH_CLIENT_ID)
+  const globalFrontend = validarGoogleClientId(typeof window !== 'undefined' ? window.GOOGLE_OAUTH_CLIENT_ID : '');
+  if (globalFrontend) return globalFrontend;
+
+  // 3. Fallback configurável em <meta name="google-oauth-client-id" content="...">
+  const metaEl = typeof document !== 'undefined' ? document.querySelector('meta[name="google-oauth-client-id"]') : null;
+  const doMeta = validarGoogleClientId(metaEl ? metaEl.getAttribute('content') : '');
+  if (doMeta) return doMeta;
+
+  // 4. Fallback configurável na constante do frontend (DEFAULT_GOOGLE_OAUTH_CLIENT_ID)
+  const daConstante = validarGoogleClientId(DEFAULT_GOOGLE_OAUTH_CLIENT_ID);
+  if (daConstante) return daConstante;
+
+  // 5. Fallback local salvo em Configurações no navegador
+  const localCfg = validarGoogleClientId(state.config && state.config.googleClientId);
+  if (localCfg) return localCfg;
+
   return '';
 }
 
@@ -1730,7 +1820,7 @@ function aguardarScriptGoogleGsi(timeoutMs = 5000) {
   });
 }
 
-function solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta = false) {
+function solicitarAccessTokenGooglePopup(clientId) {
   return new Promise((resolve, reject) => {
     if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
       const err = new Error('Serviço de login Google indisponível no navegador no momento. Verifique sua conexão e tente novamente.');
@@ -1758,7 +1848,7 @@ function solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta = false) {
     try {
       const tokenClient = window.google.accounts.oauth2.initTokenClient({
         client_id: clientId,
-        scope: GOOGLE_DRIVE_FILE_SCOPE,
+        scope: GOOGLE_OAUTH_SCOPES,
         callback: (resp) => {
           if (!resp || resp.error) {
             const errCode = (resp && resp.error) || 'access_denied';
@@ -1781,6 +1871,8 @@ function solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta = false) {
           googleOAuthState.accessToken = resp.access_token;
           googleOAuthState.expiraEm = Date.now() + (expiresInSec - 60) * 1000;
           googleOAuthState.clientIdAtivo = clientId;
+          googleOAuthState.email = '';
+          googleOAuthState.sub = '';
           concluir(resolve, resp.access_token);
         },
         error_callback: (errObj) => {
@@ -1808,24 +1900,96 @@ function solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta = false) {
   });
 }
 
-async function obterAccessTokenGoogleUsuario(forcarEscolhaConta = false) {
-  const clientId = obterGoogleOAuthClientId();
-  if (!clientId) {
-    const msg = ehAdmin()
-      ? 'Configure o "Google OAuth Client ID" em Configurações para habilitar a criação direta no Documentos e Apresentações Google.'
-      : 'A integração com a conta Google ainda não foi ativada pelo administrador. Enquanto isso, utilize "Abrir no Aplicativo" ou "Baixar PDF".';
-    const err = new Error(msg);
-    err.code = 'OAUTH_NOT_CONFIGURED';
+async function buscarIdentidadeGoogleUsuario(accessToken) {
+  if (!accessToken) return { email: '', sub: '' };
+  try {
+    const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (!resp.ok) return { email: '', sub: '' };
+    const info = await resp.json();
+    const email = String((info && info.email) || '').trim().toLowerCase();
+    const sub = String((info && info.sub) || '').trim();
+    googleOAuthState.email = email;
+    googleOAuthState.sub = sub;
+    return { email, sub };
+  } catch {
+    return { email: '', sub: '' };
+  }
+}
+
+function tratarBloqueioGoogleSeAplicavel(err) {
+  if (err && (err.code === 'GOOGLE_EXPORT_BLOCKED' || err.bloqueado === true)) {
+    state.googleExportBloqueado = true;
+    limparTokenGoogleOAuth(true);
+    return true;
+  }
+  return false;
+}
+
+async function validarPermissaoGoogleNoBackend(googleSub = '', googleEmail = '') {
+  if (state.modoDemo || !temBackendConfigurado()) {
+    state.googleExportBloqueado = false;
+    return { ok: true, bloqueado: false };
+  }
+  try {
+    const res = await apiAppsPost('validar_exportacao_google', {
+      google_sub: googleSub || googleOAuthState.sub || '',
+      google_email: googleEmail || googleOAuthState.email || ''
+    });
+    state.googleExportBloqueado = false;
+    renderBarraContaGoogle();
+    return res;
+  } catch (err) {
+    tratarBloqueioGoogleSeAplicavel(err);
     throw err;
   }
+}
 
-  const tokenValido =
-    !forcarEscolhaConta &&
-    googleOAuthState.accessToken &&
-    googleOAuthState.clientIdAtivo === clientId &&
-    Date.now() < googleOAuthState.expiraEm;
+async function registrarEventoGoogleNoBackend(acao, tituloArquivo = '') {
+  if (state.modoDemo || !temBackendConfigurado()) {
+    state.googleExportBloqueado = false;
+    return { ok: true, bloqueado: false };
+  }
+  try {
+    const res = await apiAppsPost('registrar_exportacao_google', {
+      acao,
+      google_email: googleOAuthState.email || '',
+      google_sub: googleOAuthState.sub || '',
+      titulo_arquivo: String(tituloArquivo || '').slice(0, 180)
+    });
+    state.googleExportBloqueado = false;
+    renderBarraContaGoogle();
+    return res;
+  } catch (err) {
+    tratarBloqueioGoogleSeAplicavel(err);
+    throw err;
+  }
+}
 
-  if (tokenValido) {
+function erroClientIdAusente() {
+  const msg = ehAdmin()
+    ? 'Nenhum Google OAuth Client ID válido encontrado. Informe-o em Configurações (ou no fallback do frontend) para habilitar a vinculação e criação no Documentos/Apresentações Google.'
+    : 'A vinculação com a conta Google ainda não possui um Client ID válido configurado. Enquanto isso, utilize "Abrir no Aplicativo" ou "Baixar PDF".';
+  const err = new Error(msg);
+  err.code = 'OAUTH_NOT_CONFIGURED';
+  return err;
+}
+
+async function vincularContaGoogleUsuario({ forcarEscolhaConta = true, silencioso = false } = {}) {
+  const clientId = obterGoogleOAuthClientId();
+  if (!clientId) {
+    throw erroClientIdAusente();
+  }
+
+  // Se o perfil já estava marcado como bloqueado na sessão, revalida antes de abrir popup
+  if (state.googleExportBloqueado) {
+    await validarPermissaoGoogleNoBackend('', '');
+  }
+
+  if (!forcarEscolhaConta && temTokenGoogleAtivo()) {
+    await validarPermissaoGoogleNoBackend(googleOAuthState.sub, googleOAuthState.email);
+    renderBarraContaGoogle();
     return googleOAuthState.accessToken;
   }
 
@@ -1838,7 +2002,43 @@ async function obterAccessTokenGoogleUsuario(forcarEscolhaConta = false) {
     }
   }
 
-  return solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta);
+  // Abre o popup OAuth no gesto do clique (evita bloqueio de popup no navegador)
+  const accessToken = await solicitarAccessTokenGooglePopup(clientId);
+
+  // Coleta e-mail e sub da conta Google do professor (quando disponíveis)
+  await buscarIdentidadeGoogleUsuario(accessToken);
+
+  // Valida bloqueio e registra o vínculo automático na aba Vinculos_Google (sem aprovação prévia)
+  await registrarEventoGoogleNoBackend('vincular', '');
+
+  renderBarraContaGoogle();
+  if (!silencioso) {
+    const rotulo = googleOAuthState.email ? ` (${googleOAuthState.email})` : '';
+    mostrarStatusSimulado('ok', `Conta Google vinculada com sucesso${rotulo}. Agora você pode criar no Documentos Google ou nas Apresentações Google.`);
+    mostrarToast(`Conta Google vinculada${rotulo}.`);
+  }
+  return accessToken;
+}
+
+async function acionarVinculacaoGoogleDireta() {
+  if (state.simuladoExportEmAndamento || googleOAuthState.emAndamento) return;
+  googleOAuthState.emAndamento = true;
+  definirBotoesSimuladoOcupados(true);
+  mostrarStatusSimulado('info', 'Aguardando você escolher e autorizar sua conta Google...');
+
+  try {
+    await vincularContaGoogleUsuario({ forcarEscolhaConta: true, silencioso: false });
+  } catch (err) {
+    const bloqueado = tratarBloqueioGoogleSeAplicavel(err);
+    const tipo = bloqueado ? 'err' : 'warn';
+    const msg = (err && err.message) || 'Não foi possível vincular sua conta Google. Sua sessão continua ativa.';
+    mostrarStatusSimulado(tipo, msg);
+    mostrarToast(msg);
+  } finally {
+    googleOAuthState.emAndamento = false;
+    definirBotoesSimuladoOcupados(false);
+    renderBarraContaGoogle();
+  }
 }
 
 async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
@@ -1851,16 +2051,20 @@ async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
   }
 
   const ehSlides = destino === 'slides';
+  const acaoAuditoria = ehSlides ? 'slides' : 'doc';
   const prepDestino = ehSlides ? 'nas Apresentações Google' : 'no Documentos Google';
   const incluirGab = Boolean(document.getElementById('simIncluirGabarito') && document.getElementById('simIncluirGabarito').checked);
 
   googleOAuthState.emAndamento = true;
   definirBotoesSimuladoOcupados(true);
-  mostrarStatusSimulado('info', `Aguardando autorização na sua conta Google para criar ${prepDestino}...`);
+  mostrarStatusSimulado('info', `Verificando vínculo da sua conta Google para criar ${prepDestino}...`);
 
   try {
-    // 1. Pede autorização OAuth imediatamente no gesto do clique (evita bloqueio de popup)
-    const accessToken = await obterAccessTokenGoogleUsuario(forcarEscolhaConta);
+    // 1. Auto-vincula (ou revalida o vínculo existente) no gesto do clique, validando bloqueio no servidor
+    const accessToken = await vincularContaGoogleUsuario({
+      forcarEscolhaConta: Boolean(forcarEscolhaConta || !temTokenGoogleAtivo()),
+      silencioso: true
+    });
 
     // 2. Prepara questões limpas + imagens em memória (sem IDs, sem fonte/origem, sem metadados)
     const { pacote, falhasImagem } = await prepararSimuladoComImagens(incluirGab, (atual, total) => {
@@ -1888,6 +2092,13 @@ async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
       bytes
     });
 
+    // 4. Registra a exportação na aba Vinculos_Google (best-effort sem afetar o arquivo já criado)
+    try {
+      await registrarEventoGoogleNoBackend(acaoAuditoria, criado.name || nomeArquivo);
+    } catch (errReg) {
+      tratarBloqueioGoogleSeAplicavel(errReg);
+    }
+
     // Tenta abrir em nova aba e também disponibiliza link clicável no card de status
     try {
       window.open(criado.url, '_blank', 'noopener,noreferrer');
@@ -1898,13 +2109,14 @@ async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
     const avisoImg = falhasImagem > 0
       ? ` (${falhasImagem} imagem(ns) não puderam ser carregadas).`
       : '.';
+    const contaTxt = googleOAuthState.email ? ` (${googleOAuthState.email})` : '';
     const acoesHtml =
       `<a class="btn btn-primary btn-sm" href="${escapeHtml(criado.url)}" target="_blank" rel="noopener noreferrer">Abrir ${escapeHtml(prepDestino)}</a>` +
       `<button type="button" class="btn btn-secondary btn-sm" id="btnTrocarContaGoogle">Usar outra conta Google</button>`;
 
     mostrarStatusSimulado(
       'ok',
-      `Arquivo "${criado.name}" criado exclusivamente no Google Drive da sua conta${avisoImg}`,
+      `Arquivo "${criado.name}" criado exclusivamente no Google Drive da sua conta${contaTxt}${avisoImg}`,
       acoesHtml
     );
 
@@ -1912,25 +2124,26 @@ async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
     if (btnTrocar) {
       btnTrocar.addEventListener('click', () => {
         limparTokenGoogleOAuth(false);
-        mostrarStatusSimulado('info', 'Conta Google desconectada deste navegador. Clique novamente no botão desejado para escolher outra conta.');
+        mostrarStatusSimulado('info', 'Conta Google desconectada deste navegador. Clique em "Vincular conta Google" ou no botão desejado para escolher outra conta.');
       });
     }
 
     mostrarToast(`Criado ${prepDestino} da sua conta Google.`);
   } catch (err) {
-    // Isolamento total: falhas ou cancelamentos nunca alteram sessão, planilha nem outros usuários
-    if (err && (err.httpStatus === 401 || err.httpStatus === 403)) {
+    // Isolamento total: falhas, cancelamentos ou bloqueios nunca afetam sessão, planilha nem outros usuários
+    const bloqueado = tratarBloqueioGoogleSeAplicavel(err);
+    if (!bloqueado && err && (err.httpStatus === 401 || err.httpStatus === 403)) {
       limparTokenGoogleOAuth(false);
     }
 
-    let tipoAviso = 'warn';
+    let tipoAviso = bloqueado ? 'err' : 'warn';
     let msg = (err && err.message) || `Não foi possível criar o arquivo ${prepDestino}. Sua sessão continua ativa.`;
 
-    if (err && err.httpStatus === 401) {
-      msg = 'A autorização da sua conta Google expirou. Clique novamente para autorizar na sua conta.';
-    } else if (err && err.httpStatus === 403) {
+    if (!bloqueado && err && err.httpStatus === 401) {
+      msg = 'A autorização da sua conta Google expirou. Clique novamente para vincular sua conta.';
+    } else if (!bloqueado && err && err.httpStatus === 403) {
       msg = 'Sua conta Google não autorizou a criação de arquivos no Drive (ou a Google Drive API não está habilitada no projeto OAuth). Sua sessão continua ativa.';
-    } else if (err && err.httpStatus && err.httpStatus >= 500) {
+    } else if (!bloqueado && err && err.httpStatus && err.httpStatus >= 500) {
       tipoAviso = 'err';
       msg = 'O serviço do Google Drive apresentou instabilidade temporária. Tente novamente em instantes.';
     }
@@ -1940,6 +2153,118 @@ async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
   } finally {
     googleOAuthState.emAndamento = false;
     definirBotoesSimuladoOcupados(false);
+    renderBarraContaGoogle();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Painel Admin: Controle de Vínculos e Bloqueio de Exportações Google
+// ---------------------------------------------------------------------------
+function renderVinculosGoogleAdmin() {
+  if (!ehAdmin()) return;
+  const tbody = document.getElementById('tbodyVinculosGoogle');
+  if (!tbody) return;
+
+  const lista = (state.vinculosGoogle && state.vinculosGoogle.resumo_usuarios) || [];
+  if (!lista.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="muted">Nenhum vínculo ou exportação Google registrado ainda.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = lista.map((item) => {
+    const bloqueado = String(item.status_acesso || '').toUpperCase() === 'BLOQUEADO';
+    const badgeCls = bloqueado ? 'badge-red' : 'badge-green';
+    const contaTxt = item.google_email
+      ? escapeHtml(item.google_email)
+      : (item.google_sub ? `<code>${escapeHtml(item.google_sub)}</code>` : '<span class="muted">—</span>');
+    const proximoStatus = bloqueado ? 'ATIVO' : 'BLOQUEADO';
+    const btnCls = bloqueado ? 'btn-success' : 'btn-danger';
+    const btnLabel = bloqueado ? 'Desbloquear' : 'Bloquear';
+
+    return `
+      <tr>
+        <td><strong>${escapeHtml(item.usuario || '—')}</strong></td>
+        <td>${escapeHtml(item.perfil || '—')}</td>
+        <td>${contaTxt}</td>
+        <td>${escapeHtml(item.total_exportacoes || 0)}</td>
+        <td>${escapeHtml(item.ultima_acao || '—')}<br><small class="muted">${escapeHtml(item.ultimo_evento_em || '')}</small></td>
+        <td><span class="badge ${badgeCls}">${bloqueado ? 'BLOQUEADO' : 'ATIVO'}</span></td>
+        <td>
+          <button
+            type="button"
+            class="btn ${btnCls} btn-sm btn-toggle-vinculo-google"
+            data-usuario="${escapeHtml(item.usuario || '')}"
+            data-email="${escapeHtml(item.google_email || '')}"
+            data-sub="${escapeHtml(item.google_sub || '')}"
+            data-perfil="${escapeHtml(item.perfil || 'professor')}"
+            data-status="${proximoStatus}"
+          >${btnLabel}</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('.btn-toggle-vinculo-google').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      alterarStatusVinculoGoogleAdmin({
+        usuario: btn.dataset.usuario || '',
+        google_email: btn.dataset.email || '',
+        google_sub: btn.dataset.sub || '',
+        perfil: btn.dataset.perfil || 'professor',
+        status_acesso: btn.dataset.status || 'BLOQUEADO'
+      });
+    });
+  });
+}
+
+async function recarregarVinculosGoogleAdmin() {
+  if (!ehAdmin()) return;
+  if (state.modoDemo || !temBackendConfigurado()) {
+    renderVinculosGoogleAdmin();
+    return;
+  }
+  try {
+    const res = await apiAppsGet('listar_vinculos_google');
+    state.vinculosGoogle = {
+      resumo_usuarios: res.resumo_usuarios || [],
+      registros: res.registros || []
+    };
+    renderVinculosGoogleAdmin();
+  } catch (err) {
+    mostrarToast(`Falha ao carregar vínculos Google: ${err.message}`);
+  }
+}
+
+async function alterarStatusVinculoGoogleAdmin({ usuario, google_email, google_sub, perfil, status_acesso }) {
+  if (!ehAdmin()) {
+    mostrarToast('Apenas o Administrador pode bloquear ou desbloquear vínculos Google.');
+    return;
+  }
+  const u = String(usuario || '').trim().toLowerCase();
+  const email = String(google_email || '').trim().toLowerCase();
+  const sub = String(google_sub || '').trim();
+  if (!u && !email && !sub) {
+    mostrarToast('Informe o usuário ou e-mail Google.');
+    return;
+  }
+
+  if (state.modoDemo || !temBackendConfigurado()) {
+    mostrarToast(`[Demo] Status de "${u || email}" atualizado para ${status_acesso}.`);
+    return;
+  }
+
+  try {
+    await apiAppsPost('atualizar_status_vinculo_google', {
+      usuario: u,
+      google_email: email,
+      google_sub: sub,
+      perfil: perfil || 'professor',
+      status_acesso
+    });
+    mostrarToast(`Acesso Google de "${u || email}" definido como ${status_acesso}.`);
+    await recarregarVinculosGoogleAdmin();
+  } catch (err) {
+    mostrarToast(`Erro ao atualizar status do vínculo: ${err.message}`);
   }
 }
 
@@ -1997,6 +2322,7 @@ function renderHistorico() {
           </tr>
         `).join('')
       : '<tr><td colspan="9" class="muted">Nenhum log de execução registrado ainda.</td></tr>';
+    renderVinculosGoogleAdmin();
   }
 }
 
@@ -2059,6 +2385,36 @@ function init() {
   document.getElementById('btnBaixarPdf').addEventListener('click', baixarPdfLocal);
   document.getElementById('btnCriarGoogleDocs').addEventListener('click', () => criarSimuladoNoGoogle('docs'));
   document.getElementById('btnCriarGoogleSlides').addEventListener('click', () => criarSimuladoNoGoogle('slides'));
+  document.getElementById('btnVincularGoogle').addEventListener('click', acionarVinculacaoGoogleDireta);
+  document.getElementById('btnDesvincularGoogle').addEventListener('click', () => {
+    limparTokenGoogleOAuth(true);
+    mostrarStatusSimulado('info', 'Conta Google desvinculada deste navegador.');
+    mostrarToast('Conta Google desvinculada.');
+  });
+
+  // Painel Admin: vínculos e bloqueio de exportação Google
+  const btnAtuVinc = document.getElementById('btnAtualizarVinculosGoogle');
+  if (btnAtuVinc) btnAtuVinc.addEventListener('click', recarregarVinculosGoogleAdmin);
+  const btnBloqMan = document.getElementById('btnBloquearVinculoManual');
+  if (btnBloqMan) {
+    btnBloqMan.addEventListener('click', () => {
+      alterarStatusVinculoGoogleAdmin({
+        usuario: document.getElementById('inpVinculoUsuario').value,
+        google_email: document.getElementById('inpVinculoEmail').value,
+        status_acesso: 'BLOQUEADO'
+      });
+    });
+  }
+  const btnDesbloqMan = document.getElementById('btnDesbloquearVinculoManual');
+  if (btnDesbloqMan) {
+    btnDesbloqMan.addEventListener('click', () => {
+      alterarStatusVinculoGoogleAdmin({
+        usuario: document.getElementById('inpVinculoUsuario').value,
+        google_email: document.getElementById('inpVinculoEmail').value,
+        status_acesso: 'ATIVO'
+      });
+    });
+  }
 
   // Modal de visualização limpa do simulado (Aluno / Professor)
   const modalViewer = document.getElementById('modalVisualizacaoSimulado');

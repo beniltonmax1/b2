@@ -151,6 +151,16 @@ var ABAS_SCHEMA = {
     'salt',
     'ativo',
     'atualizado_em'
+  ],
+  Vinculos_Google: [
+    'usuario',
+    'perfil',
+    'google_email',
+    'google_sub',
+    'acao',
+    'titulo_arquivo',
+    'status_acesso',
+    'criado_em'
   ]
 };
 
@@ -1105,10 +1115,12 @@ function doGet(e) {
         }
 
         if (auth.perfil === 'professor' || auth.perfil === 'diretor') {
+          var checkDocente = verificarStatusAcessoGoogle_(auth.usuario, '', '');
           return respostaJSON_({
             ok: true,
             perfil: auth.perfil,
             google_oauth_client_id: obterGoogleOAuthClientId_(),
+            google_export_bloqueado: !checkDocente.permitido,
             descritores: descritores,
             questoes: todasQuestoes.map(sanitizarQuestaoParaDocente_),
             fontes_descobertas: [],
@@ -1122,12 +1134,14 @@ function doGet(e) {
           ok: true,
           perfil: 'admin',
           google_oauth_client_id: obterGoogleOAuthClientId_(),
+          google_export_bloqueado: false,
           descritores: descritores,
           questoes: todasQuestoes.map(sanitizarQuestaoSemFonte_),
           fontes_descobertas: lerAbaComoObjetos_('Fontes_Descobertas'),
           fontes: lerAbaComoObjetos_('Fontes'),
           simulados: simulados,
-          logs: lerAbaComoObjetos_('Log_Execucoes').slice(-30).reverse()
+          logs: lerAbaComoObjetos_('Log_Execucoes').slice(-30).reverse(),
+          vinculos_google: listarVinculosGoogle_()
         });
 
       case 'listar_questoes':
@@ -1204,6 +1218,16 @@ function doGet(e) {
         if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_(auditarQuestoesSemImagem());
 
+      case 'validar_exportacao_google':
+        perm = exigirPerfil_(auth, ['admin', 'diretor', 'professor']);
+        if (!perm.ok) return respostaJSON_(perm);
+        return respostaJSON_(validarAcessoExportacaoGoogle_(auth, params));
+
+      case 'listar_vinculos_google':
+        perm = exigirPerfil_(auth, ['admin']);
+        if (!perm.ok) return respostaJSON_(perm);
+        return respostaJSON_(listarVinculosGoogle_());
+
       default:
         return respostaJSON_({ ok: false, error: 'Ação GET desconhecida: ' + action });
     }
@@ -1234,6 +1258,20 @@ function doPost(e) {
     });
     if (!auth.ok) {
       return respostaJSON_({ ok: false, error: auth.erro, code: auth.code || 'UNAUTHORIZED' });
+    }
+
+    // Rotas autorizadas para admin, diretor e professor (vínculo e exportação Google na conta do próprio usuário)
+    if (action === 'validar_exportacao_google') {
+      var permVal = exigirPerfil_(auth, ['admin', 'diretor', 'professor']);
+      if (!permVal.ok) return respostaJSON_(permVal);
+      return respostaJSON_(validarAcessoExportacaoGoogle_(auth, payload));
+    }
+    if (action === 'registrar_exportacao_google') {
+      var permReg = exigirPerfil_(auth, ['admin', 'diretor', 'professor']);
+      if (!permReg.ok) return respostaJSON_(permReg);
+      return respostaJSON_(executarComLock_(function () {
+        return registrarExportacaoGoogle_(auth, payload);
+      }));
     }
 
     var perm = exigirPerfil_(auth, ['admin']);
@@ -1295,6 +1333,11 @@ function doPost(e) {
 
       case 'configurar_google_oauth':
         return respostaJSON_(configurarGoogleOAuthClientId(payload.google_oauth_client_id || ''));
+
+      case 'atualizar_status_vinculo_google':
+        return respostaJSON_(executarComLock_(function () {
+          return atualizarStatusVinculoGoogle_(auth, payload);
+        }));
 
       default:
         return respostaJSON_({ ok: false, error: 'Ação POST desconhecida: ' + action });
@@ -2016,4 +2059,350 @@ function auditarQuestoesSemImagem() {
   });
 
   return resumo;
+}
+
+// ===========================================================================
+// Auditoria de Vínculos e Exportações Google (aba Vinculos_Google + bloqueio)
+// ===========================================================================
+
+function normalizarStatusAcessoGoogle_(valor) {
+  var v = String(valor === undefined || valor === null ? '' : valor).trim().toUpperCase();
+  if (v === 'BLOQUEADO' || v === 'BLOCKED' || v === 'INATIVO' || v === 'NAO' || v === 'NÃO') {
+    return 'BLOQUEADO';
+  }
+  return 'ATIVO';
+}
+
+function garantirAbaVinculosGoogle_() {
+  var ss = obterPlanilha_();
+  var cols = ABAS_SCHEMA.Vinculos_Google;
+  var sheet = ss.getSheetByName('Vinculos_Google');
+  if (!sheet) {
+    sheet = ss.insertSheet('Vinculos_Google');
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, cols.length).setValues([cols]);
+    sheet.setFrozenRows(1);
+    var headerRange = sheet.getRange(1, 1, 1, cols.length);
+    headerRange.setFontWeight('bold');
+    headerRange.setBackground('#1e3a8a');
+    headerRange.setFontColor('#ffffff');
+  } else {
+    var lastCol = Math.max(sheet.getLastColumn(), cols.length);
+    var cabAtual = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (c) {
+      return String(c || '').trim();
+    });
+    var faltantes = cols.filter(function (c) { return cabAtual.indexOf(c) === -1; });
+    if (faltantes.length > 0) {
+      var colInicio = sheet.getLastColumn() + 1;
+      sheet.getRange(1, colInicio, 1, faltantes.length).setValues([faltantes]);
+      var novoHeader = sheet.getRange(1, colInicio, 1, faltantes.length);
+      novoHeader.setFontWeight('bold');
+      novoHeader.setBackground('#1e3a8a');
+      novoHeader.setFontColor('#ffffff');
+    }
+    sheet.setFrozenRows(1);
+  }
+
+  try {
+    var cabFinal = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (c) {
+      return String(c || '').trim();
+    });
+    var colStatus = cabFinal.indexOf('status_acesso') + 1;
+    if (colStatus > 0) {
+      var ruleStatus = SpreadsheetApp.newDataValidation()
+        .requireValueInList(['ATIVO', 'BLOQUEADO'], true)
+        .setAllowInvalid(false)
+        .build();
+      sheet.getRange(2, colStatus, 500, 1).setDataValidation(ruleStatus);
+    }
+  } catch (e) {
+    Logger.log('Aviso ao aplicar validação na aba Vinculos_Google: ' + e);
+  }
+
+  return sheet;
+}
+
+function lerVinculosGoogleRaw_() {
+  var ss = obterPlanilha_();
+  var sheet = ss.getSheetByName('Vinculos_Google');
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() < 1) {
+    return [];
+  }
+  var valores = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues();
+  var cab = valores[0].map(function (c) { return String(c || '').trim(); });
+  var linhas = [];
+  for (var r = 1; r < valores.length; r++) {
+    var obj = { _row: r + 1 };
+    var vazio = true;
+    for (var c = 0; c < cab.length; c++) {
+      var val = valores[r][c];
+      if (val !== '' && val !== null && val !== undefined) vazio = false;
+      obj[cab[c]] = val;
+    }
+    if (!vazio) linhas.push(obj);
+  }
+  return linhas;
+}
+
+function verificarStatusAcessoGoogle_(usuario, googleSub, googleEmail) {
+  var u = normalizarUsuario_(usuario);
+  var sub = String(googleSub || '').trim();
+  var email = String(googleEmail || '').trim().toLowerCase();
+
+  // Confere se o usuário está inativo na aba Usuarios
+  if (u) {
+    try {
+      var usuariosAba = lerUsuariosDaAbaComCache_();
+      if (usuariosAba[u] && !usuariosAba[u].ativo) {
+        return {
+          permitido: false,
+          bloqueado: true,
+          status_acesso: 'BLOQUEADO',
+          code: 'GOOGLE_EXPORT_BLOCKED',
+          error: 'Usuário inativo. O acesso para exportação Google está bloqueado.'
+        };
+      }
+    } catch (eUser) {
+      // Continua verificação na aba Vinculos_Google
+    }
+  }
+
+  var registros = lerVinculosGoogleRaw_();
+  for (var i = 0; i < registros.length; i++) {
+    var reg = registros[i];
+    var regU = normalizarUsuario_(reg.usuario);
+    var regSub = String(reg.google_sub || '').trim();
+    var regEmail = String(reg.google_email || '').trim().toLowerCase();
+
+    var corresponde = (u && regU && regU === u) ||
+      (sub && regSub && regSub === sub) ||
+      (email && regEmail && regEmail === email);
+
+    if (corresponde && normalizarStatusAcessoGoogle_(reg.status_acesso) === 'BLOQUEADO') {
+      return {
+        permitido: false,
+        bloqueado: true,
+        status_acesso: 'BLOQUEADO',
+        code: 'GOOGLE_EXPORT_BLOCKED',
+        error: 'Seu acesso para vincular ou exportar para Documentos/Apresentações Google foi bloqueado pelo administrador.'
+      };
+    }
+  }
+
+  return {
+    permitido: true,
+    bloqueado: false,
+    status_acesso: 'ATIVO'
+  };
+}
+
+function validarAcessoExportacaoGoogle_(auth, paramsOuPayload) {
+  var p = paramsOuPayload || {};
+  var check = verificarStatusAcessoGoogle_(
+    auth.usuario,
+    p.google_sub || '',
+    p.google_email || ''
+  );
+  if (!check.permitido) {
+    return {
+      ok: false,
+      bloqueado: true,
+      status_acesso: 'BLOQUEADO',
+      code: check.code || 'GOOGLE_EXPORT_BLOCKED',
+      error: check.error
+    };
+  }
+  return {
+    ok: true,
+    bloqueado: false,
+    status_acesso: 'ATIVO'
+  };
+}
+
+function registrarExportacaoGoogle_(auth, payload) {
+  var p = payload || {};
+  var acoesPermitidas = { vincular: true, doc: true, slides: true };
+  var acao = String(p.acao || '').trim().toLowerCase();
+  if (!acoesPermitidas[acao]) {
+    return { ok: false, error: 'Ação de exportação Google inválida. Use: vincular, doc ou slides.' };
+  }
+
+  var usuario = normalizarUsuario_(auth.usuario);
+  var perfil = String(auth.perfil || '').trim().toLowerCase();
+  var googleEmail = String(p.google_email || '').trim().toLowerCase().slice(0, 160);
+  var googleSub = String(p.google_sub || '').trim().slice(0, 120);
+  var tituloArquivo = String(p.titulo_arquivo || '').trim().slice(0, 180);
+
+  var check = verificarStatusAcessoGoogle_(usuario, googleSub, googleEmail);
+  if (!check.permitido) {
+    return {
+      ok: false,
+      bloqueado: true,
+      status_acesso: 'BLOQUEADO',
+      code: check.code || 'GOOGLE_EXPORT_BLOCKED',
+      error: check.error
+    };
+  }
+
+  var sheet = garantirAbaVinculosGoogle_();
+  var cols = ABAS_SCHEMA.Vinculos_Google;
+  var registro = {
+    usuario: usuario,
+    perfil: perfil,
+    google_email: googleEmail,
+    google_sub: googleSub,
+    acao: acao,
+    titulo_arquivo: tituloArquivo,
+    status_acesso: 'ATIVO',
+    criado_em: agoraISO_()
+  };
+
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, cols.length).setValues([objetoParaLinha_('Vinculos_Google', registro)]);
+  return {
+    ok: true,
+    bloqueado: false,
+    status_acesso: 'ATIVO',
+    usuario: usuario,
+    acao: acao,
+    criado_em: registro.criado_em
+  };
+}
+
+function atualizarStatusVinculoGoogle_(adminAuth, payload) {
+  var p = payload || {};
+  var usuario = normalizarUsuario_(p.usuario);
+  var googleSub = String(p.google_sub || '').trim();
+  var googleEmail = String(p.google_email || '').trim().toLowerCase();
+  var novoStatus = normalizarStatusAcessoGoogle_(p.status_acesso);
+
+  if (!usuario && !googleSub && !googleEmail) {
+    return { ok: false, error: 'Informe usuario, google_sub ou google_email para alterar o status de acesso.' };
+  }
+
+  var sheet = garantirAbaVinculosGoogle_();
+  var lastRow = sheet.getLastRow();
+  var lastCol = sheet.getLastColumn();
+  var linhasAtualizadas = 0;
+
+  if (lastRow >= 2 && lastCol >= 1) {
+    var valores = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var cab = valores[0].map(function (c) { return String(c || '').trim(); });
+    var idxUser = cab.indexOf('usuario');
+    var idxSub = cab.indexOf('google_sub');
+    var idxEmail = cab.indexOf('google_email');
+    var idxStatus = cab.indexOf('status_acesso');
+
+    if (idxStatus >= 0) {
+      for (var r = 1; r < valores.length; r++) {
+        var rowUser = idxUser >= 0 ? normalizarUsuario_(valores[r][idxUser]) : '';
+        var rowSub = idxSub >= 0 ? String(valores[r][idxSub] || '').trim() : '';
+        var rowEmail = idxEmail >= 0 ? String(valores[r][idxEmail] || '').trim().toLowerCase() : '';
+
+        var corresponde = (usuario && rowUser && rowUser === usuario) ||
+          (googleSub && rowSub && rowSub === googleSub) ||
+          (googleEmail && rowEmail && rowEmail === googleEmail);
+
+        if (corresponde) {
+          sheet.getRange(r + 1, idxStatus + 1).setValue(novoStatus);
+          linhasAtualizadas++;
+        }
+      }
+    }
+  }
+
+  // Se não havia registro prévio, grava uma entrada administrativa para persistir o bloqueio/desbloqueio
+  if (linhasAtualizadas === 0) {
+    var perfilAlvo = String(p.perfil || '').trim().toLowerCase();
+    if (!PERFIS_VALIDOS[perfilAlvo]) perfilAlvo = 'professor';
+    var cols = ABAS_SCHEMA.Vinculos_Google;
+    var registro = {
+      usuario: usuario,
+      perfil: perfilAlvo,
+      google_email: googleEmail,
+      google_sub: googleSub,
+      acao: 'vincular',
+      titulo_arquivo: 'Controle administrativo (' + (adminAuth.usuario || 'admin') + ')',
+      status_acesso: novoStatus,
+      criado_em: agoraISO_()
+    };
+    sheet.getRange(sheet.getLastRow() + 1, 1, 1, cols.length).setValues([objetoParaLinha_('Vinculos_Google', registro)]);
+    linhasAtualizadas = 1;
+  }
+
+  return {
+    ok: true,
+    usuario: usuario,
+    google_sub: googleSub,
+    google_email: googleEmail,
+    status_acesso: novoStatus,
+    linhas_atualizadas: linhasAtualizadas
+  };
+}
+
+function listarVinculosGoogle_() {
+  var registros = lerVinculosGoogleRaw_();
+  var mapaResumo = {};
+
+  registros.forEach(function (reg) {
+    var u = normalizarUsuario_(reg.usuario);
+    var sub = String(reg.google_sub || '').trim();
+    var email = String(reg.google_email || '').trim().toLowerCase();
+    var chave = u || sub || email;
+    if (!chave) return;
+
+    var statusNorm = normalizarStatusAcessoGoogle_(reg.status_acesso);
+    var acao = String(reg.acao || '').trim().toLowerCase();
+    if (!mapaResumo[chave]) {
+      mapaResumo[chave] = {
+        usuario: u,
+        perfil: String(reg.perfil || '').trim().toLowerCase(),
+        google_email: email,
+        google_sub: sub,
+        status_acesso: statusNorm,
+        total_exportacoes: 0,
+        ultima_acao: acao,
+        ultimo_titulo: String(reg.titulo_arquivo || ''),
+        ultimo_evento_em: String(reg.criado_em || '')
+      };
+    }
+
+    var item = mapaResumo[chave];
+    if (email) item.google_email = email;
+    if (sub) item.google_sub = sub;
+    if (reg.perfil) item.perfil = String(reg.perfil).trim().toLowerCase();
+    if (statusNorm === 'BLOQUEADO') {
+      item.status_acesso = 'BLOQUEADO';
+    }
+    if (acao === 'doc' || acao === 'slides') {
+      item.total_exportacoes++;
+    }
+    item.ultima_acao = acao || item.ultima_acao;
+    if (reg.titulo_arquivo) item.ultimo_titulo = String(reg.titulo_arquivo);
+    if (reg.criado_em) item.ultimo_evento_em = String(reg.criado_em);
+  });
+
+  var resumoUsuarios = Object.keys(mapaResumo).sort().map(function (k) {
+    return mapaResumo[k];
+  });
+
+  var ultimos = registros.slice(-50).reverse().map(function (r) {
+    return {
+      usuario: String(r.usuario || ''),
+      perfil: String(r.perfil || ''),
+      google_email: String(r.google_email || ''),
+      google_sub: String(r.google_sub || ''),
+      acao: String(r.acao || ''),
+      titulo_arquivo: String(r.titulo_arquivo || ''),
+      status_acesso: normalizarStatusAcessoGoogle_(r.status_acesso),
+      criado_em: String(r.criado_em || '')
+    };
+  });
+
+  return {
+    ok: true,
+    resumo_usuarios: resumoUsuarios,
+    registros: ultimos
+  };
 }
