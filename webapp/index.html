@@ -7,6 +7,9 @@
   <title>Banco de Simulados SAEB / SAEPE</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js" defer></script>
 </head>
 <body>
   <!-- 1. AVISO INICIAL (antes do login, no estilo visual do App-Gabarito) -->
@@ -68,7 +71,7 @@
         <div class="brand-badge">SB</div>
         <div>
           <h1>Banco de Simulados SAEB / SAEPE</h1>
-          <p class="subtitle">Matemática e Língua Portuguesa • 6º ao 9º ano EF • Deduplicação em 4 camadas</p>
+          <p class="subtitle">Matemática e Língua Portuguesa • 6º ao 9º ano EF</p>
         </div>
       </div>
       <div class="topbar-actions">
@@ -194,11 +197,11 @@
         <div id="listaFontes" class="stack"></div>
       </section>
 
-      <!-- ABA 3: GERAR SIMULADO (admin, diretor, professor) -->
+      <!-- ABA 3: MONTAR SIMULADO (admin, diretor, professor) -->
       <section id="tab-simulado" class="tab-panel" data-roles="admin,diretor,professor">
         <div class="grid-2">
           <div class="card">
-            <h2>Configurar Novo Simulado</h2>
+            <h2>Configurar Simulado</h2>
             <form id="formSimulado" class="form-grid">
               <div class="field field-full">
                 <label for="simTitulo">Título do Simulado</label>
@@ -235,39 +238,40 @@
                 <input type="number" id="simQtd" min="1" max="100" value="20">
               </div>
               <div class="field field-full">
-                <label>Formatos de saída</label>
-                <div class="checkbox-row">
-                  <label><input type="checkbox" name="fmt" value="PDF" checked> PDF (Aluno + Professor)</label>
-                  <label><input type="checkbox" name="fmt" value="DOCX" checked> Word (.docx)</label>
-                  <label><input type="checkbox" name="fmt" value="PPTX" checked> PowerPoint (.pptx)</label>
-                </div>
-              </div>
-              <div class="field field-full">
                 <label class="checkbox-inline">
-                  <input type="checkbox" id="simAuto" checked>
-                  Atualização automática semanal (<code>SIM</code>): regenerar apenas se houver novas questões nos descritores escolhidos
+                  <input type="checkbox" id="simIncluirGabarito">
+                  Incluir gabarito (versão do professor) no PDF, Documentos Google e Apresentações Google
                 </label>
               </div>
               <div class="field field-full">
                 <label>Descritores selecionados</label>
                 <div id="seletorDescritores" class="desc-grid"></div>
               </div>
-              <div class="field field-full actions-row">
-                <button type="submit" class="btn btn-primary" id="btnDispararSimulado" data-roles="admin">
-                  Disparar Workflow gerar_simulado.yml
-                </button>
-                <button type="button" class="btn btn-primary" id="btnExportarSelecao" data-roles="diretor,professor">
-                  Exportar Seleção (JSON)
-                </button>
-                <p class="muted" data-roles="diretor,professor" style="align-self:center;">
-                  O disparo automático no GitHub Actions é restrito ao perfil Administrador.
+              <div class="field field-full">
+                <div class="sim-actions-grid">
+                  <button type="button" class="btn btn-primary" id="btnAbrirNoApp">
+                    Abrir no Aplicativo
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="btnBaixarPdf">
+                    Baixar PDF
+                  </button>
+                  <button type="button" class="btn btn-docs" id="btnCriarGoogleDocs">
+                    Criar no Documentos Google
+                  </button>
+                  <button type="button" class="btn btn-slides" id="btnCriarGoogleSlides">
+                    Criar nas Apresentações Google
+                  </button>
+                </div>
+                <p class="muted sim-privacy-note">
+                  Os arquivos criados no Documentos Google e nas Apresentações Google são salvos exclusivamente no Google Drive da sua própria conta Google.
                 </p>
+                <div id="simuladoStatusBox" class="sim-status-box hidden" role="status" aria-live="polite"></div>
               </div>
             </form>
           </div>
 
           <div class="card">
-            <h2>Pré-visualização &amp; Checagem <code>dedupe_selecao()</code></h2>
+            <h2>Pré-visualização das Questões Selecionadas</h2>
             <div id="previewResumo" class="info-banner"></div>
             <div id="previewQuestoes" class="stack-sm"></div>
           </div>
@@ -282,7 +286,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th data-roles="admin">ID</th>
                   <th>Título</th>
                   <th>Disciplina / Ano</th>
                   <th>Questões</th>
@@ -339,6 +343,11 @@
         <label for="cfgAppsToken">Token do Apps Script (API_TOKEN — opcional com login)</label>
         <input type="password" id="cfgAppsToken" placeholder="Seu token secreto (opcional se usar sessão)">
       </div>
+      <div class="field">
+        <label for="cfgGoogleClientId">Google OAuth Client ID (para Documentos e Apresentações na conta do professor)</label>
+        <input type="text" id="cfgGoogleClientId" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+        <small class="muted">Client ID público (OAuth Web no Google Cloud). Ao salvar, também é sincronizado com o backend para todos os professores.</small>
+      </div>
       <hr>
       <div class="grid-2-sm">
         <div class="field">
@@ -378,8 +387,23 @@
     </div>
   </dialog>
 
+  <!-- MODAL DE VISUALIZAÇÃO LIMPA DO SIMULADO (ALUNO / PROFESSOR) -->
+  <dialog id="modalVisualizacaoSimulado" class="modal modal-simulado-viewer">
+    <div class="sim-viewer-shell">
+      <div class="sim-viewer-toolbar">
+        <div class="sim-viewer-toggle" role="group" aria-label="Modo de visualização">
+          <button type="button" class="btn btn-sm" id="btnViewModoAluno">Versão do Aluno</button>
+          <button type="button" class="btn btn-sm" id="btnViewModoProfessor">Versão do Professor</button>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnFecharVisualizacao">Fechar</button>
+      </div>
+      <div id="simuladoViewerBody" class="sim-viewer-paper"></div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast hidden"></div>
 
+  <script src="./simulado-export.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

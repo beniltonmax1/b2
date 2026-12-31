@@ -1,8 +1,9 @@
-const CACHE_NAME = 'saeb-saepe-pwa-v6';
+const CACHE_NAME = 'saeb-saepe-pwa-v7';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './simulado-export.js',
   './app.js',
   './manifest.json'
 ];

@@ -507,6 +507,34 @@ function setupPlanilha() {
 }
 
 /**
+ * Define o Client ID público do OAuth 2.0 (Google Identity Services) nas Script Properties
+ * para permitir que professores criem Documentos e Apresentações diretamente no próprio Drive.
+ */
+function configurarGoogleOAuthClientId(clientId) {
+  var valor = String(clientId || '').trim();
+  var props = PropertiesService.getScriptProperties();
+  if (!valor) {
+    props.deleteProperty('GOOGLE_OAUTH_CLIENT_ID');
+    Logger.log('GOOGLE_OAUTH_CLIENT_ID removido das Script Properties.');
+    return { ok: true, google_oauth_client_id: '' };
+  }
+  if (!/^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(valor)) {
+    throw new Error('Client ID OAuth inválido. Use um ID no formato "...apps.googleusercontent.com".');
+  }
+  props.setProperty('GOOGLE_OAUTH_CLIENT_ID', valor);
+  Logger.log('GOOGLE_OAUTH_CLIENT_ID salvo com sucesso em Script Properties.');
+  return { ok: true, google_oauth_client_id: valor };
+}
+
+function obterGoogleOAuthClientId_() {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty('GOOGLE_OAUTH_CLIENT_ID') || '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
  * Define o token de API nas Script Properties (rode manualmente no editor ou
  * configure API_TOKEN diretamente em Configurações do Projeto > Propriedades do Script).
  */
@@ -891,6 +919,46 @@ function sanitizarQuestaoSemFonte_(q) {
   return out;
 }
 
+/**
+ * Sanitização estrita para perfis professor e diretor: remove IDs internos,
+ * hashes, fonte/origem, observações e metadados de revisão/sistema.
+ */
+function sanitizarQuestaoParaDocente_(q) {
+  return {
+    sistema: q.sistema,
+    disciplina: q.disciplina,
+    ano_etapa: q.ano_etapa,
+    descritor: q.descritor,
+    enunciado: q.enunciado,
+    alt_a: q.alt_a,
+    alt_b: q.alt_b,
+    alt_c: q.alt_c,
+    alt_d: q.alt_d,
+    alt_e: q.alt_e,
+    gabarito: q.gabarito,
+    tem_imagem: q.tem_imagem,
+    url_imagem: q.url_imagem,
+    status_revisao: q.status_revisao
+  };
+}
+
+function sanitizarSimuladoParaDocente_(s) {
+  return {
+    titulo: s.titulo,
+    disciplina: s.disciplina,
+    ano_etapa: s.ano_etapa,
+    sistema: s.sistema,
+    quantidade_questoes: s.quantidade_questoes,
+    atualizacao_automatica: s.atualizacao_automatica,
+    url_pdf_aluno: s.url_pdf_aluno,
+    url_pdf_professor: s.url_pdf_professor,
+    url_docx: s.url_docx,
+    url_pptx: s.url_pptx,
+    ultima_geracao: s.ultima_geracao,
+    status: s.status
+  };
+}
+
 function sanitizarQuestaoParaAluno_(q) {
   return {
     id_questao: q.id_questao,
@@ -1040,11 +1108,12 @@ function doGet(e) {
           return respostaJSON_({
             ok: true,
             perfil: auth.perfil,
+            google_oauth_client_id: obterGoogleOAuthClientId_(),
             descritores: descritores,
-            questoes: todasQuestoes.map(sanitizarQuestaoSemFonte_),
+            questoes: todasQuestoes.map(sanitizarQuestaoParaDocente_),
             fontes_descobertas: [],
             fontes: [],
-            simulados: simulados,
+            simulados: simulados.map(sanitizarSimuladoParaDocente_),
             logs: []
           });
         }
@@ -1052,6 +1121,7 @@ function doGet(e) {
         return respostaJSON_({
           ok: true,
           perfil: 'admin',
+          google_oauth_client_id: obterGoogleOAuthClientId_(),
           descritores: descritores,
           questoes: todasQuestoes.map(sanitizarQuestaoSemFonte_),
           fontes_descobertas: lerAbaComoObjetos_('Fontes_Descobertas'),
@@ -1066,6 +1136,8 @@ function doGet(e) {
           filtradasQ = filtradasQ
             .filter(function (q) { return String(q.status_revisao) === 'Aprovada'; })
             .map(sanitizarQuestaoParaAluno_);
+        } else if (auth.perfil === 'professor' || auth.perfil === 'diretor') {
+          filtradasQ = filtradasQ.map(sanitizarQuestaoParaDocente_);
         } else {
           filtradasQ = filtradasQ.map(sanitizarQuestaoSemFonte_);
         }
@@ -1100,6 +1172,8 @@ function doGet(e) {
         var simsLista = lerAbaComoObjetos_('Simulados_Gerados');
         if (auth.perfil === 'aluno') {
           simsLista = simsLista.map(sanitizarSimuladoParaAluno_);
+        } else if (auth.perfil === 'professor' || auth.perfil === 'diretor') {
+          simsLista = simsLista.map(sanitizarSimuladoParaDocente_);
         }
         return respostaJSON_({
           ok: true,
@@ -1218,6 +1292,9 @@ function doPost(e) {
 
       case 'upload_simulado':
         return respostaJSON_(uploadArquivoDrive_(payload.nome_arquivo, payload.conteudo_base64, payload.mime_type || 'application/octet-stream', 'simulados'));
+
+      case 'configurar_google_oauth':
+        return respostaJSON_(configurarGoogleOAuthClientId(payload.google_oauth_client_id || ''));
 
       default:
         return respostaJSON_({ ok: false, error: 'Ação POST desconhecida: ' + action });

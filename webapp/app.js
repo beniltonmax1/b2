@@ -3,22 +3,31 @@
  * - Aviso inicial antes do login ("Projeto idealizado pelo Professor Benílton")
  * - Login/senha validados no backend Google Apps Script (hash SHA-256 + salt em PropertiesService)
  *   conectado automaticamente pela URL padrão /exec (substituível apenas nas Configurações do admin)
- * - 4 perfis: admin (total), diretor (questões/filtros/histórico/downloads e montar/exportar simulados, sem config/PAT/edição),
- *   professor (simulados/filtros/downloads, sem PAT), aluno (restrito, sem gabarito/PAT)
- * - Filtros por disciplina, ano/etapa, descritor, status de revisão e pendência de imagem
+ * - 4 perfis: admin (total), diretor (questões/filtros/histórico/downloads e montar simulados),
+ *   professor (simulados/filtros/downloads), aluno (restrito, sem gabarito)
+ * - Aba "Montar Simulado": Abrir no Aplicativo (Aluno/Professor), Baixar PDF local,
+ *   Criar no Documentos Google e Criar nas Apresentações Google via OAuth da conta do próprio usuário
  * - Proxy autenticado action=imagem do Apps Script preservado para todos os perfis autenticados
- * - Camada 4 no PWA: dedupeSelecao()
- * - Disparo de .github/workflows/gerar_simulado.yml via GitHub API (exclusivo admin)
  */
 
 const STORAGE_KEY = 'saeb_saepe_pwa_config_v1';
 const SESSION_KEY = 'saeb_saepe_pwa_session_v1';
 const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw00SPx1fCVtFcEnQRmqd-Uvp-4M-nIUXeFWKOgIQqs5DurHflU1vaNzXuskdffQUT4/exec';
+const GOOGLE_DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const GOOGLE_OAUTH_TIMEOUT_MS = 120000;
 
 // Cache em memória por sessão para imagens privadas carregadas via Apps Script
 const imageCache = new Map();
 const imageInFlight = new Map();
 const IMG_CONCORRENCIA_MAX = 4;
+
+// Estado OAuth Google do usuário (exclusivamente em memória — nunca salvo em storage nem enviado ao backend)
+const googleOAuthState = {
+  accessToken: '',
+  expiraEm: 0,
+  clientIdAtivo: '',
+  emAndamento: false
+};
 
 const PERFIS_LABEL = {
   admin: 'Administrador',
@@ -34,6 +43,7 @@ const RE_TABELA_QUADRO = /(tabela|quadro|grade|agenda|calend[aá]rio|card[aá]pi
 const state = {
   config: carregarConfig(),
   sessao: carregarSessao(),
+  googleOAuthClientId: '',
   descritores: [],
   questoes: [],
   fontesDescobertas: [],
@@ -41,6 +51,9 @@ const state = {
   logs: [],
   descritoresSelecionados: new Set(),
   respostasAluno: new Map(),
+  simuladoViewerPacote: null,
+  simuladoViewerModoProfessor: false,
+  simuladoExportEmAndamento: false,
   modoDemo: true
 };
 
@@ -277,49 +290,87 @@ function sanitizarQuestaoSemFonte(q) {
   return copia;
 }
 
+function sanitizarQuestaoParaDocente(q) {
+  return {
+    sistema: q.sistema,
+    disciplina: q.disciplina,
+    ano_etapa: q.ano_etapa,
+    descritor: q.descritor,
+    enunciado: q.enunciado,
+    alt_a: q.alt_a,
+    alt_b: q.alt_b,
+    alt_c: q.alt_c,
+    alt_d: q.alt_d,
+    alt_e: q.alt_e,
+    gabarito: q.gabarito,
+    tem_imagem: q.tem_imagem,
+    url_imagem: q.url_imagem,
+    status_revisao: q.status_revisao
+  };
+}
+
 /**
  * Sanitização defensiva no cliente (espelha a sanitização do servidor).
- * Remove campos de fonte/origem das questões para todos os perfis e garante
- * que o perfil aluno NUNCA tenha gabarito ou metadados de revisão em memória/DOM.
+ * Remove fonte/origem para todos os perfis, remove IDs/hashes/metadados internos
+ * para professor/diretor e garante que o perfil aluno NUNCA tenha gabarito em memória/DOM.
  */
 function sanitizarQuestoesParaPerfil(questoes, perfil) {
-  if (perfil !== 'aluno') {
-    return questoes.map(sanitizarQuestaoSemFonte);
+  if (perfil === 'aluno') {
+    return questoes
+      .filter((q) => String(q.status_revisao) === 'Aprovada')
+      .map((q) => ({
+        id_questao: q.id_questao,
+        sistema: q.sistema,
+        disciplina: q.disciplina,
+        ano_etapa: q.ano_etapa,
+        descritor: q.descritor,
+        enunciado: q.enunciado,
+        alt_a: q.alt_a,
+        alt_b: q.alt_b,
+        alt_c: q.alt_c,
+        alt_d: q.alt_d,
+        alt_e: q.alt_e,
+        tem_imagem: q.tem_imagem,
+        url_imagem: q.url_imagem,
+        status_revisao: q.status_revisao
+      }));
   }
-  return questoes
-    .filter((q) => String(q.status_revisao) === 'Aprovada')
-    .map((q) => ({
-      id_questao: q.id_questao,
-      sistema: q.sistema,
-      disciplina: q.disciplina,
-      ano_etapa: q.ano_etapa,
-      descritor: q.descritor,
-      enunciado: q.enunciado,
-      alt_a: q.alt_a,
-      alt_b: q.alt_b,
-      alt_c: q.alt_c,
-      alt_d: q.alt_d,
-      alt_e: q.alt_e,
-      tem_imagem: q.tem_imagem,
-      url_imagem: q.url_imagem,
-      dhash_imagem: q.dhash_imagem,
-      status_revisao: q.status_revisao
-    }));
+  if (perfil === 'professor' || perfil === 'diretor') {
+    return questoes.map(sanitizarQuestaoParaDocente);
+  }
+  return questoes.map(sanitizarQuestaoSemFonte);
 }
 
 function sanitizarSimuladosParaPerfil(simulados, perfil) {
-  if (perfil !== 'aluno') return simulados;
-  return simulados.map((s) => ({
-    id_simulado: s.id_simulado,
-    titulo: s.titulo,
-    disciplina: s.disciplina,
-    ano_etapa: s.ano_etapa,
-    sistema: s.sistema,
-    quantidade_questoes: s.quantidade_questoes,
-    url_pdf_aluno: s.url_pdf_aluno,
-    ultima_geracao: s.ultima_geracao,
-    status: s.status
-  }));
+  if (perfil === 'aluno') {
+    return simulados.map((s) => ({
+      titulo: s.titulo,
+      disciplina: s.disciplina,
+      ano_etapa: s.ano_etapa,
+      sistema: s.sistema,
+      quantidade_questoes: s.quantidade_questoes,
+      url_pdf_aluno: s.url_pdf_aluno,
+      ultima_geracao: s.ultima_geracao,
+      status: s.status
+    }));
+  }
+  if (perfil === 'professor' || perfil === 'diretor') {
+    return simulados.map((s) => ({
+      titulo: s.titulo,
+      disciplina: s.disciplina,
+      ano_etapa: s.ano_etapa,
+      sistema: s.sistema,
+      quantidade_questoes: s.quantidade_questoes,
+      atualizacao_automatica: s.atualizacao_automatica,
+      url_pdf_aluno: s.url_pdf_aluno,
+      url_pdf_professor: s.url_pdf_professor,
+      url_docx: s.url_docx,
+      url_pptx: s.url_pptx,
+      ultima_geracao: s.ultima_geracao,
+      status: s.status
+    }));
+  }
+  return simulados;
 }
 
 function mostrarToast(msg) {
@@ -440,7 +491,7 @@ async function buscarImagemDriveAutenticada(fileId) {
 }
 
 function renderFallbackImagem(slot, mensagem, urlOriginal, onRetry) {
-  const linkDrive = urlOriginal && !ehAluno()
+  const linkDrive = urlOriginal && ehAdmin()
     ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(urlOriginal)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>`
     : '';
   const btnRetry = onRetry
@@ -775,9 +826,25 @@ async function realizarLoginRemoto(ev) {
   }
 }
 
+function limparTokenGoogleOAuth(revogar = false) {
+  const tokenAnterior = googleOAuthState.accessToken;
+  googleOAuthState.accessToken = '';
+  googleOAuthState.expiraEm = 0;
+  googleOAuthState.clientIdAtivo = '';
+  if (revogar && tokenAnterior && window.google && window.google.accounts && window.google.accounts.oauth2) {
+    try {
+      window.google.accounts.oauth2.revoke(tokenAnterior, () => {});
+    } catch {
+      // Ignora erro de revogação best-effort
+    }
+  }
+}
+
 function encerrarSessaoLocal(aviso = '') {
+  limparTokenGoogleOAuth(true);
   salvarSessao(null);
   imageCache.clear();
+  state.googleOAuthClientId = '';
   state.respostasAluno.clear();
   state.descritores = [];
   state.questoes = [];
@@ -785,6 +852,8 @@ function encerrarSessaoLocal(aviso = '') {
   state.simulados = [];
   state.logs = [];
   state.descritoresSelecionados.clear();
+  state.simuladoViewerPacote = null;
+  mostrarStatusSimulado('', '');
   mostrarTelaLogin(aviso);
 }
 
@@ -829,6 +898,7 @@ async function sincronizarDados() {
     pill.textContent = 'Sincronizando...';
     const data = await apiAppsGet('bootstrap_pwa');
     state.modoDemo = false;
+    state.googleOAuthClientId = String(data.google_oauth_client_id || '').trim();
     state.descritores = data.descritores || [];
     state.questoes = sanitizarQuestoesParaPerfil(data.questoes || [], perfil);
     state.fontesDescobertas = ehAdmin() ? (data.fontes_descobertas || []) : [];
@@ -907,7 +977,9 @@ function renderQuestoes() {
     if (status && q.status_revisao !== status) return false;
     if (filtroImg && classificarPendenciaImagem(q) !== filtroImg) return false;
     if (busca) {
-      const hay = `${q.id_questao} ${q.enunciado} ${q.descritor} ${q.alt_a} ${q.alt_b} ${q.alt_c} ${q.alt_d}`.toLowerCase();
+      const hay = perfil === 'admin'
+        ? `${q.id_questao || ''} ${q.enunciado} ${q.descritor} ${q.alt_a} ${q.alt_b} ${q.alt_c} ${q.alt_d}`.toLowerCase()
+        : `${q.enunciado} ${q.descritor} ${q.alt_a} ${q.alt_b} ${q.alt_c} ${q.alt_d}`.toLowerCase();
       if (!hay.includes(busca)) return false;
     }
     return true;
@@ -919,7 +991,7 @@ function renderQuestoes() {
     return;
   }
 
-  cont.innerHTML = filtradas.map((q) => {
+  cont.innerHTML = filtradas.map((q, idxQuestao) => {
     const statusClass =
       q.status_revisao === 'Aprovada' ? 'badge-green'
       : q.status_revisao === 'Rejeitada' ? 'badge-red' : 'badge-warn';
@@ -942,7 +1014,8 @@ function renderQuestoes() {
       ['A', q.alt_a], ['B', q.alt_b], ['C', q.alt_c], ['D', q.alt_d], ['E', q.alt_e]
     ].filter(([, txt]) => String(txt || '').trim());
 
-    const marcadaAluno = state.respostasAluno.get(q.id_questao) || '';
+    const chaveAluno = q.id_questao || `idx-${idxQuestao}`;
+    const marcadaAluno = state.respostasAluno.get(chaveAluno) || '';
     const altsHtml = alts.map(([l, txt]) => {
       if (perfil === 'aluno') {
         const cls = marcadaAluno === l ? 'selecionavel selecionada-aluno' : 'selecionavel';
@@ -952,26 +1025,31 @@ function renderQuestoes() {
       return `<li class="${cor}"><strong>(${l})</strong> ${escapeHtml(txt)}</li>`;
     }).join('');
 
+    const rotuloQuestao = perfil === 'admin' && q.id_questao
+      ? q.id_questao
+      : `Questão ${String(idxQuestao + 1).padStart(2, '0')}`;
+
     let figHtml = '';
     if (temImg) {
-      const caption = perfil === 'aluno'
-        ? 'Figura da questão'
-        : `Recorte PNG original • dHash: <code>${escapeHtml(q.dhash_imagem || '—')}</code>`;
+      const caption = perfil === 'admin'
+        ? `Recorte PNG original • dHash: <code>${escapeHtml(q.dhash_imagem || '—')}</code>`
+        : 'Figura da questão';
+      const urlOriginalVisivel = perfil === 'admin' ? q.url_imagem : '';
       if (driveFileId) {
         const cachedSrc = imageCache.get(driveFileId);
         const conteudoImg = cachedSrc
-          ? `<img src="${cachedSrc}" alt="Recorte PNG da questão ${escapeHtml(q.id_questao)}" loading="lazy">`
-          : `<div class="q-img-slot q-img-status">Aguardando imagem privada do Drive...</div>`;
+          ? `<img src="${cachedSrc}" alt="Figura da ${escapeHtml(rotuloQuestao)}" loading="lazy">`
+          : `<div class="q-img-slot q-img-status">Carregando imagem da questão...</div>`;
         figHtml = `
-      <figure class="q-figure" data-drive-id="${escapeHtml(driveFileId)}" data-qid="${escapeHtml(q.id_questao)}" data-original-url="${escapeHtml(perfil === 'aluno' ? '' : q.url_imagem)}">
+      <figure class="q-figure" data-drive-id="${escapeHtml(driveFileId)}" data-qid="${escapeHtml(rotuloQuestao)}" data-original-url="${escapeHtml(urlOriginalVisivel)}">
         ${conteudoImg}
         <figcaption>${caption}</figcaption>
       </figure>
     `;
       } else {
         figHtml = `
-      <figure class="q-figure" data-qid="${escapeHtml(q.id_questao)}" data-original-url="${escapeHtml(perfil === 'aluno' ? '' : q.url_imagem)}">
-        <img src="${escapeHtml(q.url_imagem)}" alt="Recorte PNG da questão ${escapeHtml(q.id_questao)}" loading="lazy">
+      <figure class="q-figure" data-qid="${escapeHtml(rotuloQuestao)}" data-original-url="${escapeHtml(urlOriginalVisivel)}">
+        <img src="${escapeHtml(q.url_imagem)}" alt="Figura da ${escapeHtml(rotuloQuestao)}" loading="lazy">
         <figcaption>${caption}</figcaption>
       </figure>
     `;
@@ -1010,11 +1088,15 @@ function renderQuestoes() {
       `;
     }
 
+    const attrQid = perfil === 'admin'
+      ? `data-qid="${escapeHtml(q.id_questao || '')}"`
+      : (perfil === 'aluno' ? `data-qid="${escapeHtml(chaveAluno)}"` : '');
+
     return `
-      <article class="question-card" data-qid="${escapeHtml(q.id_questao)}">
+      <article class="question-card" ${attrQid}>
         <div class="q-top">
           <div class="badges">
-            <strong>${escapeHtml(q.id_questao)}</strong>
+            <strong>${escapeHtml(rotuloQuestao)}</strong>
             <span class="badge badge-blue">${escapeHtml(q.sistema || 'SAEB')}</span>
             <span class="badge badge-blue">${escapeHtml(q.disciplina || 'Sem disciplina')}</span>
             <span class="badge badge-blue">${escapeHtml(q.ano_etapa || 'Sem ano')}</span>
@@ -1372,115 +1454,499 @@ function renderSeletorDescritores() {
 }
 
 function renderPreviewSimulado() {
-  const { selecionadas, removidas } = obterSelecaoSimulado();
+  const { selecionadas } = obterSelecaoSimulado();
+  const incluirGab = Boolean(document.getElementById('simIncluirGabarito') && document.getElementById('simIncluirGabarito').checked);
 
   document.getElementById('previewResumo').innerHTML =
-    `<strong>${selecionadas.length}</strong> questão(ões) aprovada(s) e única(s) selecionada(s) ` +
-    `(<code>dedupe_selecao()</code> bloqueou <strong>${removidas.length}</strong> duplicata(s)).`;
+    `<strong>${selecionadas.length}</strong> questão(ões) aprovada(s) pronta(s) para o simulado.` +
+    (incluirGab ? ' <span>Modo: <strong>Professor (com gabarito)</strong>.</span>' : ' <span>Modo: <strong>Aluno (sem gabarito)</strong>.</span>');
 
   const listEl = document.getElementById('previewQuestoes');
   if (!selecionadas.length) {
-    listEl.innerHTML = '<div class="muted">Nenhuma questão aprovada corresponde aos critérios atuais. Aprove questões na aba "Fila de Questões".</div>';
+    listEl.innerHTML = '<div class="muted">Nenhuma questão aprovada corresponde aos critérios atuais. Ajuste os filtros acima para selecionar questões.</div>';
     return;
   }
 
   listEl.innerHTML = selecionadas.map((q, i) => `
     <div class="question-card" style="padding:10px 12px;">
       <div class="badges" style="margin-bottom:4px;">
-        <strong>#${String(i + 1).padStart(2, '0')}</strong>
-        <span class="badge badge-blue">${escapeHtml(q.descritor || '—')}</span>
-        <span class="badge badge-green">Gab: ${escapeHtml(q.gabarito || 'N/D')}</span>
+        <strong>Questão ${String(i + 1).padStart(2, '0')}</strong>
+        ${q.url_imagem ? '<span class="badge badge-blue">Com imagem</span>' : ''}
+        ${incluirGab ? `<span class="badge badge-green">Gabarito: ${escapeHtml(q.gabarito || 'N/D')}</span>` : ''}
       </div>
-      <div style="font-size:0.88rem;">${escapeHtml(String(q.enunciado || '').slice(0, 160))}</div>
+      <div style="font-size:0.88rem;">${escapeHtml(String(q.enunciado || '').slice(0, 180))}</div>
     </div>
   `).join('');
 }
 
-function exportarSelecaoJSON() {
-  const { selecionadas } = obterSelecaoSimulado();
-  if (!selecionadas.length) {
-    mostrarToast('Não há questões selecionadas para exportar.');
+// ---------------------------------------------------------------------------
+// Montar Simulado: Visualização no App, PDF Local e Google Docs/Slides (OAuth)
+// ---------------------------------------------------------------------------
+function mostrarStatusSimulado(tipo, mensagem, acoesHtml = '') {
+  const box = document.getElementById('simuladoStatusBox');
+  if (!box) return;
+  if (!mensagem) {
+    box.className = 'sim-status-box hidden';
+    box.innerHTML = '';
     return;
   }
-  const pacote = {
-    titulo: document.getElementById('simTitulo').value.trim(),
-    disciplina: document.getElementById('simDisciplina').value,
-    ano_etapa: document.getElementById('simAno').value,
-    sistema: document.getElementById('simSistema').value,
-    descritores: [...state.descritoresSelecionados],
-    quantidade: selecionadas.length,
-    gerado_em: new Date().toISOString(),
-    questoes: selecionadas.map(sanitizarQuestaoSemFonte)
-  };
-  const blob = new Blob([JSON.stringify(pacote, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'selecao_simulado_saeb_saepe.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  mostrarToast('Seleção exportada em JSON.');
+  const cls = tipo ? `status-${tipo}` : 'status-info';
+  box.className = `sim-status-box ${cls}`;
+  box.innerHTML = `
+    <div>${escapeHtml(mensagem)}</div>
+    ${acoesHtml ? `<div class="sim-status-actions">${acoesHtml}</div>` : ''}
+  `;
 }
 
-async function dispararWorkflowSimulado(ev) {
-  ev.preventDefault();
-  if (!ehAdmin()) {
-    mostrarToast('Apenas o perfil Administrador pode disparar o workflow no GitHub Actions.');
-    return;
+function definirBotoesSimuladoOcupados(ocupado) {
+  state.simuladoExportEmAndamento = ocupado;
+  ['btnAbrirNoApp', 'btnBaixarPdf', 'btnCriarGoogleDocs', 'btnCriarGoogleSlides'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = ocupado;
+  });
+}
+
+function medirImagemDataUrl(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        width: img.naturalWidth || 640,
+        height: img.naturalHeight || 400
+      });
+    };
+    img.onerror = () => resolve({ width: 640, height: 400 });
+    img.src = dataUrl;
+  });
+}
+
+function converterDataUrlParaPng(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = Math.max(1, img.naturalWidth || 640);
+        const h = Math.max(1, img.naturalHeight || 400);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: w,
+          height: h
+        });
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('Não foi possível decodificar a imagem.'));
+    img.src = dataUrl;
+  });
+}
+
+async function resolverImagemQuestaoParaExportacao(urlImagem) {
+  const raw = String(urlImagem || '').trim();
+  if (!raw) return null;
+
+  let dataUrl = '';
+  const driveId = extrairIdGoogleDriveJS(raw);
+  if (driveId) {
+    dataUrl = await buscarImagemDriveAutenticada(driveId);
+  } else if (/^data:image\//i.test(raw)) {
+    dataUrl = raw;
+  } else if (/^https?:\/\//i.test(raw)) {
+    const resp = await fetch(raw);
+    if (!resp.ok) throw new Error('Falha ao baixar imagem.');
+    const blob = await resp.blob();
+    dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
+      reader.readAsDataURL(blob);
+    });
+  } else {
+    return null;
   }
-  const formatos = [...document.querySelectorAll('input[name="fmt"]:checked')].map((i) => i.value);
-  if (!formatos.length) {
-    mostrarToast('Selecione pelo menos um formato (PDF, DOCX ou PPTX).');
+
+  if (!dataUrl) return null;
+
+  // Garante formato PNG/JPEG padrão compatível com PDF, Google Docs e Google Slides
+  if (/^data:image\/(?:png|jpeg|jpg);base64,/i.test(dataUrl)) {
+    const dims = await medirImagemDataUrl(dataUrl);
+    return { dataUrl, width: dims.width, height: dims.height };
+  }
+  return converterDataUrlParaPng(dataUrl);
+}
+
+async function prepararSimuladoComImagens(incluirGabarito, onProgresso) {
+  if (!window.SimuladoExport) {
+    throw new Error('Módulo de montagem do simulado não carregado. Recarregue a página.');
+  }
+  const { selecionadas } = obterSelecaoSimulado();
+  if (!selecionadas.length) {
+    throw new Error('Não há questões selecionadas para montar o simulado.');
+  }
+
+  const titulo = (document.getElementById('simTitulo').value || '').trim() || 'Simulado';
+  const comImagens = [];
+  let falhasImagem = 0;
+
+  for (let i = 0; i < selecionadas.length; i++) {
+    const q = selecionadas[i];
+    if (typeof onProgresso === 'function') {
+      onProgresso(i + 1, selecionadas.length);
+    }
+    let imgResolvida = null;
+    if (q.url_imagem) {
+      try {
+        imgResolvida = await resolverImagemQuestaoParaExportacao(q.url_imagem);
+      } catch {
+        falhasImagem++;
+        imgResolvida = null;
+      }
+    }
+    comImagens.push({
+      enunciado: q.enunciado,
+      alt_a: q.alt_a,
+      alt_b: q.alt_b,
+      alt_c: q.alt_c,
+      alt_d: q.alt_d,
+      alt_e: q.alt_e,
+      gabarito: q.gabarito,
+      imagem: imgResolvida
+    });
+  }
+
+  const pacote = window.SimuladoExport.montarPacoteLimpoSimulado(titulo, comImagens, incluirGabarito);
+  return { pacote, falhasImagem };
+}
+
+function renderizarModalVisualizacaoSimulado() {
+  const pacote = state.simuladoViewerPacote;
+  if (!pacote || !window.SimuladoExport) return;
+
+  const modoProf = Boolean(state.simuladoViewerModoProfessor);
+  const btnAluno = document.getElementById('btnViewModoAluno');
+  const btnProf = document.getElementById('btnViewModoProfessor');
+  if (btnAluno) btnAluno.className = modoProf ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
+  if (btnProf) btnProf.className = modoProf ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+
+  const body = document.getElementById('simuladoViewerBody');
+  body.innerHTML = window.SimuladoExport.renderizarBlocosHtmlLimpo(pacote, modoProf);
+}
+
+async function abrirSimuladoNoAplicativo() {
+  if (state.simuladoExportEmAndamento) return;
+  const { selecionadas } = obterSelecaoSimulado();
+  if (!selecionadas.length) {
+    mostrarToast('Selecione pelo menos uma questão aprovada para abrir o simulado.');
     return;
   }
 
-  const { ghOwner, ghRepo, ghBranch, ghToken } = state.config;
-  if (!ghOwner || !ghRepo || !ghToken) {
-    mostrarToast('Configure GitHub Owner, Repositório e PAT em Configurações para disparar o workflow.');
-    document.getElementById('modalConfig').showModal();
-    return;
-  }
-
-  const inputs = {
-    titulo: document.getElementById('simTitulo').value.trim(),
-    disciplina: document.getElementById('simDisciplina').value,
-    ano_etapa: document.getElementById('simAno').value,
-    sistema: document.getElementById('simSistema').value,
-    descritores: [...state.descritoresSelecionados].join(','),
-    quantidade: String(document.getElementById('simQtd').value || 20),
-    formatos: formatos.join(','),
-    atualizacao_automatica: document.getElementById('simAuto').checked ? 'SIM' : 'NAO'
-  };
+  const incluirGab = Boolean(document.getElementById('simIncluirGabarito') && document.getElementById('simIncluirGabarito').checked);
+  definirBotoesSimuladoOcupados(true);
+  mostrarStatusSimulado('info', 'Preparando visualização limpa do simulado...');
 
   try {
-    const url = `https://api.github.com/repos/${encodeURIComponent(ghOwner)}/${encodeURIComponent(ghRepo)}/actions/workflows/gerar_simulado.yml/dispatches`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${ghToken}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        ref: ghBranch || 'main',
-        inputs
-      })
+    const { pacote, falhasImagem } = await prepararSimuladoComImagens(incluirGab, (atual, total) => {
+      mostrarStatusSimulado('info', `Carregando questões e imagens (${atual}/${total})...`);
     });
-
-    if (resp.status === 204) {
-      mostrarToast('Workflow gerar_simulado.yml disparado com sucesso! Acompanhe na aba Actions.');
-    } else {
-      const txt = await resp.text();
-      throw new Error(`HTTP ${resp.status}: ${txt}`);
+    state.simuladoViewerPacote = pacote;
+    state.simuladoViewerModoProfessor = incluirGab;
+    renderizarModalVisualizacaoSimulado();
+    mostrarStatusSimulado('', '');
+    const modal = document.getElementById('modalVisualizacaoSimulado');
+    if (modal) modal.showModal();
+    if (falhasImagem > 0) {
+      mostrarToast(`Simulado aberto (${falhasImagem} imagem(ns) não puderam ser carregadas).`);
     }
   } catch (err) {
-    mostrarToast(`Erro ao disparar GitHub Actions: ${err.message}`);
+    mostrarStatusSimulado('err', err && err.message ? err.message : 'Não foi possível abrir o simulado.');
+  } finally {
+    definirBotoesSimuladoOcupados(false);
+  }
+}
+
+async function baixarPdfLocal() {
+  if (state.simuladoExportEmAndamento) return;
+  const { selecionadas } = obterSelecaoSimulado();
+  if (!selecionadas.length) {
+    mostrarToast('Selecione pelo menos uma questão aprovada para baixar o PDF.');
+    return;
+  }
+
+  const incluirGab = Boolean(document.getElementById('simIncluirGabarito') && document.getElementById('simIncluirGabarito').checked);
+  definirBotoesSimuladoOcupados(true);
+  mostrarStatusSimulado('info', 'Preparando PDF localmente no navegador...');
+
+  try {
+    const { pacote, falhasImagem } = await prepararSimuladoComImagens(incluirGab, (atual, total) => {
+      mostrarStatusSimulado('info', `Preparando questões e imagens para PDF (${atual}/${total})...`);
+    });
+    const res = await window.SimuladoExport.baixarPdfLocalSimulado(pacote, (blocoAtual, totalBlocos) => {
+      mostrarStatusSimulado('info', `Montando páginas do PDF (${blocoAtual}/${totalBlocos})...`);
+    });
+    const avisoImg = falhasImagem > 0 ? ` (${falhasImagem} imagem(ns) indisponível(is)).` : '.';
+    if (res && res.metodo === 'jspdf') {
+      mostrarStatusSimulado('ok', `PDF "${res.nomeArquivo}" baixado localmente no navegador (sem salvar no Drive)${avisoImg}`);
+      mostrarToast('PDF gerado e baixado localmente.');
+    } else {
+      mostrarStatusSimulado('ok', `Janela de impressão em PDF aberta localmente no navegador (sem salvar no Drive)${avisoImg}`);
+    }
+  } catch (err) {
+    mostrarStatusSimulado('err', err && err.message ? err.message : 'Não foi possível gerar o PDF localmente.');
+  } finally {
+    definirBotoesSimuladoOcupados(false);
+  }
+}
+
+function obterGoogleOAuthClientId() {
+  if (state.googleOAuthClientId) return state.googleOAuthClientId;
+  if (ehAdmin() && state.config && state.config.googleClientId) {
+    return String(state.config.googleClientId).trim();
+  }
+  return '';
+}
+
+function aguardarScriptGoogleGsi(timeoutMs = 5000) {
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const inicio = Date.now();
+    const timer = setInterval(() => {
+      if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - inicio >= timeoutMs) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 150);
+  });
+}
+
+function solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta = false) {
+  return new Promise((resolve, reject) => {
+    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+      const err = new Error('Serviço de login Google indisponível no navegador no momento. Verifique sua conexão e tente novamente.');
+      err.code = 'GSI_UNAVAILABLE';
+      reject(err);
+      return;
+    }
+
+    let finalizado = false;
+    const timeoutId = setTimeout(() => {
+      if (finalizado) return;
+      finalizado = true;
+      const err = new Error('Tempo esgotado aguardando autorização na sua conta Google. Sua sessão continua ativa.');
+      err.code = 'OAUTH_TIMEOUT';
+      reject(err);
+    }, GOOGLE_OAUTH_TIMEOUT_MS);
+
+    const concluir = (fn, arg) => {
+      if (finalizado) return;
+      finalizado = true;
+      clearTimeout(timeoutId);
+      fn(arg);
+    };
+
+    try {
+      const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: GOOGLE_DRIVE_FILE_SCOPE,
+        callback: (resp) => {
+          if (!resp || resp.error) {
+            const errCode = (resp && resp.error) || 'access_denied';
+            const err = new Error(
+              errCode === 'access_denied'
+                ? 'Permissão negada ou cancelada na sua conta Google. Sua sessão continua ativa.'
+                : 'Não foi possível concluir a autorização na sua conta Google. Sua sessão continua ativa.'
+            );
+            err.code = errCode;
+            concluir(reject, err);
+            return;
+          }
+          if (!resp.access_token) {
+            const err = new Error('Autorização Google incompleta. Tente novamente.');
+            err.code = 'OAUTH_EMPTY_TOKEN';
+            concluir(reject, err);
+            return;
+          }
+          const expiresInSec = Math.max(60, Number(resp.expires_in || 3500));
+          googleOAuthState.accessToken = resp.access_token;
+          googleOAuthState.expiraEm = Date.now() + (expiresInSec - 60) * 1000;
+          googleOAuthState.clientIdAtivo = clientId;
+          concluir(resolve, resp.access_token);
+        },
+        error_callback: (errObj) => {
+          const tipo = (errObj && errObj.type) || 'unknown';
+          let msg = 'Autorização Google cancelada. Sua sessão continua ativa.';
+          if (tipo === 'popup_failed_to_open') {
+            msg = 'O navegador bloqueou a janela de login Google. Permita popups para este site e tente novamente.';
+          } else if (tipo === 'popup_closed') {
+            msg = 'Janela de login Google fechada antes da confirmação. Sua sessão continua ativa.';
+          }
+          const err = new Error(msg);
+          err.code = tipo;
+          concluir(reject, err);
+        }
+      });
+
+      tokenClient.requestAccessToken({
+        prompt: 'select_account'
+      });
+    } catch {
+      const err = new Error('Não foi possível iniciar a autenticação com sua conta Google.');
+      err.code = 'OAUTH_INIT_ERROR';
+      concluir(reject, err);
+    }
+  });
+}
+
+async function obterAccessTokenGoogleUsuario(forcarEscolhaConta = false) {
+  const clientId = obterGoogleOAuthClientId();
+  if (!clientId) {
+    const msg = ehAdmin()
+      ? 'Configure o "Google OAuth Client ID" em Configurações para habilitar a criação direta no Documentos e Apresentações Google.'
+      : 'A integração com a conta Google ainda não foi ativada pelo administrador. Enquanto isso, utilize "Abrir no Aplicativo" ou "Baixar PDF".';
+    const err = new Error(msg);
+    err.code = 'OAUTH_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const tokenValido =
+    !forcarEscolhaConta &&
+    googleOAuthState.accessToken &&
+    googleOAuthState.clientIdAtivo === clientId &&
+    Date.now() < googleOAuthState.expiraEm;
+
+  if (tokenValido) {
+    return googleOAuthState.accessToken;
+  }
+
+  if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+    const ok = await aguardarScriptGoogleGsi(4000);
+    if (!ok) {
+      const err = new Error('Não foi possível carregar o login Google no navegador. Verifique a conexão ou tente novamente.');
+      err.code = 'GSI_UNAVAILABLE';
+      throw err;
+    }
+  }
+
+  return solicitarAccessTokenGooglePopup(clientId, forcarEscolhaConta);
+}
+
+async function criarSimuladoNoGoogle(destino, forcarEscolhaConta = false) {
+  if (state.simuladoExportEmAndamento || googleOAuthState.emAndamento) return;
+
+  const { selecionadas } = obterSelecaoSimulado();
+  if (!selecionadas.length) {
+    mostrarToast('Selecione pelo menos uma questão aprovada antes de criar o arquivo.');
+    return;
+  }
+
+  const ehSlides = destino === 'slides';
+  const prepDestino = ehSlides ? 'nas Apresentações Google' : 'no Documentos Google';
+  const incluirGab = Boolean(document.getElementById('simIncluirGabarito') && document.getElementById('simIncluirGabarito').checked);
+
+  googleOAuthState.emAndamento = true;
+  definirBotoesSimuladoOcupados(true);
+  mostrarStatusSimulado('info', `Aguardando autorização na sua conta Google para criar ${prepDestino}...`);
+
+  try {
+    // 1. Pede autorização OAuth imediatamente no gesto do clique (evita bloqueio de popup)
+    const accessToken = await obterAccessTokenGoogleUsuario(forcarEscolhaConta);
+
+    // 2. Prepara questões limpas + imagens em memória (sem IDs, sem fonte/origem, sem metadados)
+    const { pacote, falhasImagem } = await prepararSimuladoComImagens(incluirGab, (atual, total) => {
+      mostrarStatusSimulado('info', `Preparando questões e imagens (${atual}/${total})...`);
+    });
+
+    // 3. Gera o arquivo limpo localmente no navegador e cria diretamente no Drive do professor
+    mostrarStatusSimulado('info', `Criando arquivo ${prepDestino} da sua conta Google...`);
+    const bytes = ehSlides
+      ? window.SimuladoExport.gerarPptxSimulado(pacote)
+      : window.SimuladoExport.gerarDocxSimulado(pacote);
+
+    const sufixo = incluirGab ? ' (Professor)' : ' (Aluno)';
+    const nomeArquivo = `${pacote.titulo}${sufixo}`;
+
+    const criado = await window.SimuladoExport.criarArquivoNoDriveDoUsuario({
+      accessToken,
+      nomeArquivo,
+      targetMimeType: ehSlides
+        ? window.SimuladoExport.MIME_GOOGLE_SLIDES
+        : window.SimuladoExport.MIME_GOOGLE_DOC,
+      sourceMimeType: ehSlides
+        ? window.SimuladoExport.MIME_PPTX
+        : window.SimuladoExport.MIME_DOCX,
+      bytes
+    });
+
+    // Tenta abrir em nova aba e também disponibiliza link clicável no card de status
+    try {
+      window.open(criado.url, '_blank', 'noopener,noreferrer');
+    } catch {
+      // Usuário pode clicar no link exibido no card de status
+    }
+
+    const avisoImg = falhasImagem > 0
+      ? ` (${falhasImagem} imagem(ns) não puderam ser carregadas).`
+      : '.';
+    const acoesHtml =
+      `<a class="btn btn-primary btn-sm" href="${escapeHtml(criado.url)}" target="_blank" rel="noopener noreferrer">Abrir ${escapeHtml(prepDestino)}</a>` +
+      `<button type="button" class="btn btn-secondary btn-sm" id="btnTrocarContaGoogle">Usar outra conta Google</button>`;
+
+    mostrarStatusSimulado(
+      'ok',
+      `Arquivo "${criado.name}" criado exclusivamente no Google Drive da sua conta${avisoImg}`,
+      acoesHtml
+    );
+
+    const btnTrocar = document.getElementById('btnTrocarContaGoogle');
+    if (btnTrocar) {
+      btnTrocar.addEventListener('click', () => {
+        limparTokenGoogleOAuth(false);
+        mostrarStatusSimulado('info', 'Conta Google desconectada deste navegador. Clique novamente no botão desejado para escolher outra conta.');
+      });
+    }
+
+    mostrarToast(`Criado ${prepDestino} da sua conta Google.`);
+  } catch (err) {
+    // Isolamento total: falhas ou cancelamentos nunca alteram sessão, planilha nem outros usuários
+    if (err && (err.httpStatus === 401 || err.httpStatus === 403)) {
+      limparTokenGoogleOAuth(false);
+    }
+
+    let tipoAviso = 'warn';
+    let msg = (err && err.message) || `Não foi possível criar o arquivo ${prepDestino}. Sua sessão continua ativa.`;
+
+    if (err && err.httpStatus === 401) {
+      msg = 'A autorização da sua conta Google expirou. Clique novamente para autorizar na sua conta.';
+    } else if (err && err.httpStatus === 403) {
+      msg = 'Sua conta Google não autorizou a criação de arquivos no Drive (ou a Google Drive API não está habilitada no projeto OAuth). Sua sessão continua ativa.';
+    } else if (err && err.httpStatus && err.httpStatus >= 500) {
+      tipoAviso = 'err';
+      msg = 'O serviço do Google Drive apresentou instabilidade temporária. Tente novamente em instantes.';
+    }
+
+    mostrarStatusSimulado(tipoAviso, msg);
+    mostrarToast(msg);
+  } finally {
+    googleOAuthState.emAndamento = false;
+    definirBotoesSimuladoOcupados(false);
   }
 }
 
 function renderHistorico() {
   const perfil = perfilAtual();
   const tbSim = document.getElementById('tbodySimulados');
-  const colspan = perfil === 'aluno' ? 6 : 7;
+  const colspan = perfil === 'admin' ? 7 : (perfil === 'aluno' ? 5 : 6);
 
   tbSim.innerHTML = state.simulados.length
     ? state.simulados.map((s) => {
@@ -1493,13 +1959,16 @@ function renderHistorico() {
               s.url_pptx ? `<a href="${escapeHtml(s.url_pptx)}" target="_blank" rel="noopener noreferrer">PPTX</a>` : ''
             ].filter(Boolean).join(' • ') || '—');
 
+        const colId = perfil === 'admin'
+          ? `<td><code>${escapeHtml(s.id_simulado || '')}</code></td>`
+          : '';
         const colAuto = perfil === 'aluno'
           ? ''
           : `<td><span class="badge ${s.atualizacao_automatica === 'SIM' ? 'badge-green' : 'badge-blue'}">${escapeHtml(s.atualizacao_automatica || 'NAO')}</span></td>`;
 
         return `
           <tr>
-            <td><code>${escapeHtml(s.id_simulado)}</code></td>
+            ${colId}
             <td>${escapeHtml(s.titulo)}</td>
             <td>${escapeHtml(s.disciplina)} / ${escapeHtml(s.ano_etapa)}</td>
             <td>${escapeHtml(s.quantidade_questoes)}</td>
@@ -1573,15 +2042,36 @@ function init() {
     document.getElementById(id).addEventListener('input', renderFontes);
     document.getElementById(id).addEventListener('change', renderFontes);
   });
-  ['simDisciplina', 'simAno', 'simSistema', 'simQtd'].forEach((id) => {
-    document.getElementById(id).addEventListener('change', () => {
+  ['simDisciplina', 'simAno', 'simSistema', 'simQtd', 'simIncluirGabarito'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', () => {
       renderSeletorDescritores();
       renderPreviewSimulado();
     });
   });
 
-  document.getElementById('formSimulado').addEventListener('submit', dispararWorkflowSimulado);
-  document.getElementById('btnExportarSelecao').addEventListener('click', exportarSelecaoJSON);
+  document.getElementById('formSimulado').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    abrirSimuladoNoAplicativo();
+  });
+  document.getElementById('btnAbrirNoApp').addEventListener('click', abrirSimuladoNoAplicativo);
+  document.getElementById('btnBaixarPdf').addEventListener('click', baixarPdfLocal);
+  document.getElementById('btnCriarGoogleDocs').addEventListener('click', () => criarSimuladoNoGoogle('docs'));
+  document.getElementById('btnCriarGoogleSlides').addEventListener('click', () => criarSimuladoNoGoogle('slides'));
+
+  // Modal de visualização limpa do simulado (Aluno / Professor)
+  const modalViewer = document.getElementById('modalVisualizacaoSimulado');
+  document.getElementById('btnViewModoAluno').addEventListener('click', () => {
+    state.simuladoViewerModoProfessor = false;
+    renderizarModalVisualizacaoSimulado();
+  });
+  document.getElementById('btnViewModoProfessor').addEventListener('click', () => {
+    state.simuladoViewerModoProfessor = true;
+    renderizarModalVisualizacaoSimulado();
+  });
+  document.getElementById('btnFecharVisualizacao').addEventListener('click', () => modalViewer.close());
+
   document.getElementById('btnSync').addEventListener('click', sincronizarDados);
   document.getElementById('btnLogout').addEventListener('click', logout);
   document.getElementById('btnAuditarImagens').addEventListener('click', executarAuditoriaImagens);
@@ -1599,6 +2089,7 @@ function init() {
     }
     document.getElementById('cfgAppsUrl').value = obterAppsUrl();
     document.getElementById('cfgAppsToken').value = state.config.appsToken || '';
+    document.getElementById('cfgGoogleClientId').value = state.googleOAuthClientId || state.config.googleClientId || '';
     document.getElementById('cfgGhOwner').value = state.config.ghOwner || '';
     document.getElementById('cfgGhRepo').value = state.config.ghRepo || 'b2';
     document.getElementById('cfgGhBranch').value = state.config.ghBranch || 'main';
@@ -1606,18 +2097,31 @@ function init() {
     modal.showModal();
   });
   document.getElementById('btnFecharConfig').addEventListener('click', () => modal.close());
-  document.getElementById('formConfig').addEventListener('submit', (ev) => {
+  document.getElementById('formConfig').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!ehAdmin()) return;
+    const novoClientId = document.getElementById('cfgGoogleClientId').value.trim();
     salvarConfig({
       appsUrl: document.getElementById('cfgAppsUrl').value.trim() || DEFAULT_APPS_SCRIPT_URL,
       appsToken: document.getElementById('cfgAppsToken').value.trim(),
+      googleClientId: novoClientId,
       ghOwner: document.getElementById('cfgGhOwner').value.trim(),
       ghRepo: document.getElementById('cfgGhRepo').value.trim() || 'b2',
       ghBranch: document.getElementById('cfgGhBranch').value.trim() || 'main',
       ghToken: document.getElementById('cfgGhToken').value.trim()
     });
+    state.googleOAuthClientId = novoClientId;
+    limparTokenGoogleOAuth(false);
     imageCache.clear();
+
+    if (!state.modoDemo && temBackendConfigurado()) {
+      try {
+        await apiAppsPost('configurar_google_oauth', { google_oauth_client_id: novoClientId });
+      } catch (err) {
+        mostrarToast(`Configuração local salva; aviso ao sincronizar OAuth no servidor: ${err.message}`);
+      }
+    }
+
     modal.close();
     sincronizarDados();
   });
