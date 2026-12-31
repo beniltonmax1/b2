@@ -56,9 +56,17 @@
     return 'MT';
   }
 
+  function limparTituloSimulado(titulo) {
+    const t = String(titulo || 'Simulado SAEB / SAEPE — 9º ano')
+      .replace(/\bSAEB\s*[/\-–—]?\s*SAEB\b/gi, 'SAEB / SAEPE')
+      .replace(/\bSAEPE\s*[/\-–—]?\s*SAEPE\b/gi, 'SAEB / SAEPE')
+      .trim();
+    return t || 'Simulado SAEB / SAEPE — 9º ano';
+  }
+
   function criarBaseQuestoesDoSimulado(titulo, questoesSelecionadas, disciplinaPadrao = '') {
     const lista = Array.isArray(questoesSelecionadas) ? questoesSelecionadas : [];
-    const tituloLimpo = String(titulo || 'Simulado SAEB/SAEPE').trim() || 'Simulado SAEB/SAEPE';
+    const tituloLimpo = limparTituloSimulado(titulo);
     return {
       tituloSimulado: tituloLimpo,
       questoesBase: lista.map((q, idx) => {
@@ -635,7 +643,7 @@
     });
 
     const registrosLimpos = filtrados.map((r) => {
-      const tituloReg = String(r.simuladoTitulo || (estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim();
+      const tituloReg = limparTituloSimulado(r.simuladoTitulo || (estado && estado.tituloSimulado));
       const discReg = normalizarDisciplinaSigla(
         r.disciplina || (questoesBaseLimpas[0] && questoesBaseLimpas[0].disciplina),
         questoesBaseLimpas[0] && questoesBaseLimpas[0].descritor,
@@ -655,7 +663,7 @@
     });
 
     return {
-      titulo_simulado: String((estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim(),
+      titulo_simulado: limparTituloSimulado(estado && estado.tituloSimulado),
       disciplina: (questoesBaseLimpas[0] && questoesBaseLimpas[0].disciplina) || 'MT',
       questoes_base: questoesBaseLimpas,
       registros: registrosLimpos,
@@ -692,7 +700,7 @@
     });
 
     return {
-      tituloSimulado: (dadosPlanilha && dadosPlanilha.titulo_simulado) || (estadoLocal && estadoLocal.tituloSimulado) || 'Simulado SAEB/SAEPE',
+      tituloSimulado: limparTituloSimulado((dadosPlanilha && dadosPlanilha.titulo_simulado) || (estadoLocal && estadoLocal.tituloSimulado)),
       questoesBase: baseLocal.length ? baseLocal : baseRemota,
       registros: [...porId.values()]
     };

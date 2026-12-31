@@ -521,8 +521,14 @@ function mostrarToast(msg) {
   mostrarToast._t = setTimeout(() => el.classList.add('hidden'), 3800);
 }
 
+function normalizarRotuloSaebSaepe(texto) {
+  return String(texto ?? '')
+    .replace(/\bSAEB\s*[/\-–—]?\s*SAEB\b/gi, 'SAEB / SAEPE')
+    .replace(/\bSAEPE\s*[/\-–—]?\s*SAEPE\b/gi, 'SAEB / SAEPE');
+}
+
 function escapeHtml(s) {
-  return String(s ?? '')
+  return normalizarRotuloSaebSaepe(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -1282,7 +1288,7 @@ function renderQuestoes() {
         <div class="q-top">
           <div class="badges">
             <strong>${escapeHtml(rotuloQuestao)}</strong>
-            <span class="badge badge-blue">${escapeHtml(q.sistema || 'SAEB')}</span>
+            <span class="badge badge-blue">${escapeHtml(q.sistema || 'SAEB / SAEPE')}</span>
             <span class="badge badge-blue">${escapeHtml(q.disciplina || 'Sem disciplina')}</span>
             <span class="badge badge-blue">${escapeHtml(q.ano_etapa || 'Sem ano')}</span>
             ${perfil !== 'aluno' ? `<span class="badge ${statusClass}">${escapeHtml(q.status_revisao)}</span>` : ''}
@@ -2531,7 +2537,7 @@ function sincronizarSimuladoOmr(limparGrade = false) {
       alt_e: q.gabarito === 'E' ? 'E' : ''
     }));
     novoSim = window.B2Omr.prepararSimuladoOmr(
-      state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
+      state.desempenho.tituloSimulado || 'Simulado SAEB / SAEPE — 9º ano',
       questoesDaBase,
       forcarCinco,
       discPadrao
@@ -2541,7 +2547,7 @@ function sincronizarSimuladoOmr(limparGrade = false) {
     const lista = selecionadas.length
       ? selecionadas
       : state.questoes.filter((q) => q.status_revisao === 'Aprovada');
-    const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+    const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB / SAEPE — 9º ano';
     novoSim = window.B2Omr.prepararSimuladoOmr(titulo, lista, forcarCinco, discPadrao);
   }
 
@@ -2904,7 +2910,7 @@ function garantirBaseQuestoesDesempenho() {
       ? selecionadas
       : state.questoes.filter((q) => q.status_revisao === 'Aprovada').slice(0, 10);
     if (fonte.length) {
-      const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+      const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB / SAEPE — 9º ano';
       const discPadrao = (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '';
       const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, fonte, discPadrao);
       state.desempenho.tituloSimulado = base.tituloSimulado;
@@ -2921,7 +2927,7 @@ function usarSelecaoSimuladoNoDesempenho() {
     mostrarToast('Não há questões aprovadas na aba Montar Simulado.');
     return;
   }
-  const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+  const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB / SAEPE — 9º ano';
   const discPadrao = (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '';
   const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, selecionadas, discPadrao);
   state.desempenho.tituloSimulado = base.tituloSimulado;
@@ -3103,7 +3109,7 @@ function registrarRespostaManualDesempenho(ev) {
     );
   const novoReg = {
     id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    simuladoTitulo: state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
+    simuladoTitulo: state.desempenho.tituloSimulado || 'Simulado SAEB / SAEPE — 9º ano',
     disciplina: discBase,
     usuario,
     aluno,

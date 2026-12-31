@@ -1,6 +1,6 @@
 {
-  "name": "Banco de Simulados SAEB/SAEPE",
-  "short_name": "SAEB/SAEPE",
+  "name": "Banco de Simulados SAEB / SAEPE — 9º ano",
+  "short_name": "SAEB / SAEPE",
   "description": "Curadoria de questões por descritor, aprovação de fontes e geração de simulados em PDF, Word e PowerPoint.",
   "start_url": "./index.html",
   "scope": "./",

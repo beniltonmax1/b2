@@ -36,6 +36,8 @@
   function limparTexto(valor) {
     return String(valor ?? '')
       .replace(/[\x00-\x1F\uFFFE\uFFFF]/g, ' ')
+      .replace(/\bSAEB\s*[/\-–—]?\s*SAEB\b/gi, 'SAEB / SAEPE')
+      .replace(/\bSAEPE\s*[/\-–—]?\s*SAEPE\b/gi, 'SAEB / SAEPE')
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -73,7 +75,7 @@
     const temAltE = lista.some((q) => String((q && q.alt_e) || '').trim().length > 0);
     const usarCinco = forcarCincoOpcoes === null ? temAltE : Boolean(forcarCincoOpcoes);
     const letras = usarCinco ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D'];
-    const tituloLimpo = limparTexto(titulo || 'Simulado SAEB/SAEPE') || 'Simulado SAEB/SAEPE';
+    const tituloLimpo = limparTexto(titulo || 'Simulado SAEB / SAEPE — 9º ano') || 'Simulado SAEB / SAEPE — 9º ano';
 
     const questoes = lista.map((q, idx) => {
       const numero = idx + 1;
@@ -291,7 +293,7 @@
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
     const tituloLinhas = doc.splitTextToSize(simuladoOmr.titulo, 174);
-    doc.text(tituloLinhas[0] || 'Simulado SAEB/SAEPE', PAGE_W_MM / 2, 17, { align: 'center' });
+    doc.text(tituloLinhas[0] || 'Simulado SAEB / SAEPE — 9º ano', PAGE_W_MM / 2, 17, { align: 'center' });
 
     doc.setTextColor(51, 65, 85);
     doc.setFont('helvetica', 'bold');
@@ -960,7 +962,7 @@
 
     const registro = {
       id: `omr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      simuladoTitulo: (simuladoOmr && simuladoOmr.titulo) || 'Simulado SAEB/SAEPE',
+      simuladoTitulo: limparTexto((simuladoOmr && simuladoOmr.titulo) || 'Simulado SAEB / SAEPE — 9º ano'),
       disciplina: (questoesBase[0] && questoesBase[0].disciplina) || 'MT',
       usuario: String(usuario || '').trim().toLowerCase(),
       aluno: limparTexto(aluno),
