@@ -71,9 +71,7 @@ const DEMO_DATA = {
       url_imagem: '',
       hash_canonico: 'demo-hash-01',
       assinatura_matematica: '- 12 + 5 * - 2 - 4 | - 26 | - 18 | 10 | 26',
-      status_revisao: 'Pendente Revisão',
-      fonte_principal: 'https://www.gov.br/inep/exemplo-saeb-9ano.pdf',
-      fontes_associadas: 'https://www.gov.br/inep/exemplo-saeb-9ano.pdf'
+      status_revisao: 'Pendente Revisão'
     },
     {
       id_questao: 'Q-DEMO02',
@@ -93,9 +91,7 @@ const DEMO_DATA = {
       dhash_imagem: 'a1b2c3d4e5f60708',
       hash_canonico: 'demo-hash-02',
       assinatura_matematica: '',
-      status_revisao: 'Aprovada',
-      fonte_principal: 'https://avaliacaoemonitoramentopernambuco.caeddigital.net/caderno-mat-9.pdf',
-      fontes_associadas: 'https://avaliacaoemonitoramentopernambuco.caeddigital.net/caderno-mat-9.pdf'
+      status_revisao: 'Aprovada'
     },
     {
       id_questao: 'Q-DEMO03',
@@ -114,9 +110,7 @@ const DEMO_DATA = {
       url_imagem: '',
       hash_canonico: 'demo-hash-03',
       assinatura_matematica: '120,00 25 % | 80,00 | 90,00 | 95,00 | 100,00',
-      status_revisao: 'Aprovada',
-      fonte_principal: 'GoogleDrive/Entrada_PDFs/simulado_escola.pdf',
-      fontes_associadas: 'GoogleDrive/Entrada_PDFs/simulado_escola.pdf'
+      status_revisao: 'Aprovada'
     },
     {
       id_questao: 'Q-DEMO04',
@@ -135,9 +129,7 @@ const DEMO_DATA = {
       url_imagem: '',
       hash_canonico: 'demo-hash-04',
       assinatura_matematica: '',
-      status_revisao: 'Pendente Revisão',
-      fonte_principal: 'demo://falta-imagem',
-      fontes_associadas: 'demo://falta-imagem'
+      status_revisao: 'Pendente Revisão'
     },
     {
       id_questao: 'Q-DEMO05',
@@ -156,9 +148,7 @@ const DEMO_DATA = {
       url_imagem: '',
       hash_canonico: 'demo-hash-05',
       assinatura_matematica: '- 27 * - 45',
-      status_revisao: 'Pendente Revisão',
-      fonte_principal: 'demo://quadro-transcrito',
-      fontes_associadas: 'demo://quadro-transcrito'
+      status_revisao: 'Pendente Revisão'
     }
   ],
   fontes_descobertas: [
@@ -277,12 +267,25 @@ function temBackendConfigurado() {
   return Boolean(obterAppsUrl());
 }
 
+function sanitizarQuestaoSemFonte(q) {
+  const copia = { ...q };
+  delete copia.fonte_principal;
+  delete copia.fontes_associadas;
+  delete copia.sha256_pdf_origem;
+  delete copia.pagina_pdf;
+  delete copia.observacoes;
+  return copia;
+}
+
 /**
  * Sanitização defensiva no cliente (espelha a sanitização do servidor).
- * Garante que o perfil aluno NUNCA tenha gabarito, fonte ou metadados de revisão em memória/DOM.
+ * Remove campos de fonte/origem das questões para todos os perfis e garante
+ * que o perfil aluno NUNCA tenha gabarito ou metadados de revisão em memória/DOM.
  */
 function sanitizarQuestoesParaPerfil(questoes, perfil) {
-  if (perfil !== 'aluno') return questoes;
+  if (perfil !== 'aluno') {
+    return questoes.map(sanitizarQuestaoSemFonte);
+  }
   return questoes
     .filter((q) => String(q.status_revisao) === 'Aprovada')
     .map((q) => ({
@@ -975,10 +978,6 @@ function renderQuestoes() {
       }
     }
 
-    const fonteHtml = perfil === 'aluno'
-      ? ''
-      : `<small class="muted">Fonte: ${escapeHtml(q.fonte_principal || '—')}</small>`;
-
     let actionsHtml = '';
     if (perfil === 'admin') {
       actionsHtml = `
@@ -1022,7 +1021,6 @@ function renderQuestoes() {
             ${perfil !== 'aluno' ? `<span class="badge ${statusClass}">${escapeHtml(q.status_revisao)}</span>` : ''}
             ${badgeImgHtml}
           </div>
-          ${fonteHtml}
         </div>
 
         <div class="q-split ${temImg ? '' : 'no-img'}">
@@ -1412,7 +1410,7 @@ function exportarSelecaoJSON() {
     descritores: [...state.descritoresSelecionados],
     quantidade: selecionadas.length,
     gerado_em: new Date().toISOString(),
-    questoes: selecionadas
+    questoes: selecionadas.map(sanitizarQuestaoSemFonte)
   };
   const blob = new Blob([JSON.stringify(pacote, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');

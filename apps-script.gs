@@ -874,6 +874,23 @@ function exigirPerfil_(auth, perfisPermitidos) {
   return { ok: true };
 }
 
+function sanitizarQuestaoSemFonte_(q) {
+  var out = {};
+  Object.keys(q || {}).forEach(function (k) {
+    if (
+      k === 'fonte_principal' ||
+      k === 'fontes_associadas' ||
+      k === 'sha256_pdf_origem' ||
+      k === 'pagina_pdf' ||
+      k === 'observacoes'
+    ) {
+      return;
+    }
+    out[k] = q[k];
+  });
+  return out;
+}
+
 function sanitizarQuestaoParaAluno_(q) {
   return {
     id_questao: q.id_questao,
@@ -1024,7 +1041,7 @@ function doGet(e) {
             ok: true,
             perfil: auth.perfil,
             descritores: descritores,
-            questoes: todasQuestoes,
+            questoes: todasQuestoes.map(sanitizarQuestaoSemFonte_),
             fontes_descobertas: [],
             fontes: [],
             simulados: simulados,
@@ -1036,7 +1053,7 @@ function doGet(e) {
           ok: true,
           perfil: 'admin',
           descritores: descritores,
-          questoes: todasQuestoes,
+          questoes: todasQuestoes.map(sanitizarQuestaoSemFonte_),
           fontes_descobertas: lerAbaComoObjetos_('Fontes_Descobertas'),
           fontes: lerAbaComoObjetos_('Fontes'),
           simulados: simulados,
@@ -1049,6 +1066,8 @@ function doGet(e) {
           filtradasQ = filtradasQ
             .filter(function (q) { return String(q.status_revisao) === 'Aprovada'; })
             .map(sanitizarQuestaoParaAluno_);
+        } else {
+          filtradasQ = filtradasQ.map(sanitizarQuestaoSemFonte_);
         }
         return respostaJSON_({
           ok: true,
