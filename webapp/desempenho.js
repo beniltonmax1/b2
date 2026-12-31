@@ -34,17 +34,42 @@
     return 'Q' + String(numero).padStart(2, '0');
   }
 
-  function criarBaseQuestoesDoSimulado(titulo, questoesSelecionadas) {
+  function normalizarDisciplinaSigla(disciplina, descritor, tituloSimulado) {
+    const d = String(disciplina || '').trim().toUpperCase();
+    if (d === 'LP' || d.includes('PORT') || d.includes('LINGUA') || d.includes('LÍNGUA')) {
+      return 'LP';
+    }
+    if (d === 'MT' || d.includes('MAT')) {
+      return 'MT';
+    }
+    const desc = String(descritor || '').trim().toUpperCase();
+    if (/^LP\b|^LP[-_]/.test(desc)) return 'LP';
+    if (/^MT\b|^MT[-_]/.test(desc)) return 'MT';
+
+    const tit = String(tituloSimulado || '').trim().toUpperCase();
+    if (tit.includes('PORTUGUES') || tit.includes('LÍNGUA') || tit.includes('LINGUA') || /\bLP\b/.test(tit)) {
+      return 'LP';
+    }
+    if (tit.includes('MATEM') || /\bMT\b/.test(tit)) {
+      return 'MT';
+    }
+    return 'MT';
+  }
+
+  function criarBaseQuestoesDoSimulado(titulo, questoesSelecionadas, disciplinaPadrao = '') {
     const lista = Array.isArray(questoesSelecionadas) ? questoesSelecionadas : [];
+    const tituloLimpo = String(titulo || 'Simulado SAEB/SAEPE').trim() || 'Simulado SAEB/SAEPE';
     return {
-      tituloSimulado: String(titulo || 'Simulado SAEB/SAEPE').trim() || 'Simulado SAEB/SAEPE',
+      tituloSimulado: tituloLimpo,
       questoesBase: lista.map((q, idx) => {
         const num = idx + 1;
         const gabRaw = String((q && q.gabarito) || '').trim().toUpperCase();
         const descRaw = String((q && q.descritor) || '').trim() || 'Geral';
+        const discSigla = normalizarDisciplinaSigla((q && q.disciplina) || disciplinaPadrao, descRaw, tituloLimpo);
         return {
           numero: num,
           codigo: codigoQuestao(num),
+          disciplina: discSigla,
           descritor: descRaw,
           gabarito: /^[A-E]$/.test(gabRaw) ? gabRaw : ''
         };
@@ -138,6 +163,7 @@
     const idxAluno = cabNorm.findIndex((c) => c === 'aluno' || c === 'estudante' || c === 'nome');
     const idxTurma = cabNorm.findIndex((c) => c === 'turma' || c === 'classe' || c === 'sala');
     const idxUsuario = cabNorm.findIndex((c) => c === 'usuario' || c === 'login');
+    const idxDisciplina = cabNorm.findIndex((c) => c === 'disciplina' || c === 'materia');
 
     if (idxAluno === -1 || idxTurma === -1) {
       return {
@@ -150,7 +176,7 @@
     // Mapeia colunas de questões (Q01, Q1, 1, Questao 1, etc.)
     const colunasQuestao = [];
     for (let c = 0; c < cab.length; c++) {
-      if (c === idxAluno || c === idxTurma || c === idxUsuario) continue;
+      if (c === idxAluno || c === idxTurma || c === idxUsuario || c === idxDisciplina) continue;
       const m = cab[c].match(/^(?:q|quest[aã]o\s*)?0*(\d{1,3})$/i);
       if (m) {
         const num = Number(m[1]);
@@ -169,7 +195,10 @@
     }
 
     let questoesBase = Array.isArray(questoesBaseExistente) && questoesBaseExistente.length
-      ? questoesBaseExistente.map((q) => ({ ...q }))
+      ? questoesBaseExistente.map((q) => ({
+          ...q,
+          disciplina: normalizarDisciplinaSigla(q.disciplina, q.descritor, '')
+        }))
       : [];
 
     if (!questoesBase.length) {
@@ -179,6 +208,7 @@
         .map((cq) => ({
           numero: cq.numero,
           codigo: cq.codigo,
+          disciplina: 'MT',
           descritor: `D${String(cq.numero).padStart(2, '0')}`,
           gabarito: ''
         }));
@@ -193,6 +223,7 @@
       const nomeAluno = String(vals[idxAluno] || '').trim();
       const turma = String(vals[idxTurma] || '').trim();
       const usuario = idxUsuario >= 0 ? String(vals[idxUsuario] || '').trim().toLowerCase() : '';
+      const discLinha = idxDisciplina >= 0 ? normalizarDisciplinaSigla(vals[idxDisciplina], '', '') : '';
 
       if (!nomeAluno || !turma) {
         erros.push(`Linha ${r + 1}: aluno ou turma em branco (ignorada).`);
@@ -209,6 +240,7 @@
         usuario,
         aluno: nomeAluno,
         turma,
+        disciplina: discLinha || (questoesBase[0] ? questoesBase[0].disciplina : 'MT'),
         origem: 'csv',
         respostas,
         criadoEm: agora,
@@ -590,26 +622,41 @@
       ? todos.filter((r) => r && !r.sincronizadoPlanilha)
       : todos.filter(Boolean);
 
-    const questoesBaseLimpas = base.map((q, idx) => ({
-      numero: q.numero || idx + 1,
-      codigo: q.codigo || codigoQuestao(idx + 1),
-      descritor: String(q.descritor || 'Geral').trim() || 'Geral',
-      gabarito: String(q.gabarito || '').trim().toUpperCase()
-    }));
+    const questoesBaseLimpas = base.map((q, idx) => {
+      const desc = String(q.descritor || 'Geral').trim() || 'Geral';
+      const disc = normalizarDisciplinaSigla(q.disciplina, desc, estado && estado.tituloSimulado);
+      return {
+        numero: q.numero || idx + 1,
+        codigo: q.codigo || codigoQuestao(idx + 1),
+        disciplina: disc,
+        descritor: desc,
+        gabarito: String(q.gabarito || '').trim().toUpperCase()
+      };
+    });
 
-    const registrosLimpos = filtrados.map((r) => ({
-      id_registro: String(r.id || `reg-${Date.now()}`),
-      simulado_titulo: String(r.simuladoTitulo || (estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim(),
-      usuario_aluno: String(r.usuario || '').trim().toLowerCase(),
-      aluno: String(r.aluno || '').trim(),
-      turma: String(r.turma || '').trim(),
-      origem: String(r.origem || 'manual').trim().toLowerCase(),
-      respostas: r.respostas && typeof r.respostas === 'object' ? { ...r.respostas } : {},
-      criado_em: String(r.criadoEm || new Date().toISOString())
-    }));
+    const registrosLimpos = filtrados.map((r) => {
+      const tituloReg = String(r.simuladoTitulo || (estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim();
+      const discReg = normalizarDisciplinaSigla(
+        r.disciplina || (questoesBaseLimpas[0] && questoesBaseLimpas[0].disciplina),
+        questoesBaseLimpas[0] && questoesBaseLimpas[0].descritor,
+        tituloReg
+      );
+      return {
+        id_registro: String(r.id || `reg-${Date.now()}`),
+        simulado_titulo: tituloReg,
+        disciplina: discReg,
+        usuario_aluno: String(r.usuario || '').trim().toLowerCase(),
+        aluno: String(r.aluno || '').trim(),
+        turma: String(r.turma || '').trim(),
+        origem: String(r.origem || 'manual').trim().toLowerCase(),
+        respostas: r.respostas && typeof r.respostas === 'object' ? { ...r.respostas } : {},
+        criado_em: String(r.criadoEm || new Date().toISOString())
+      };
+    });
 
     return {
       titulo_simulado: String((estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim(),
+      disciplina: (questoesBaseLimpas[0] && questoesBaseLimpas[0].disciplina) || 'MT',
       questoes_base: questoesBaseLimpas,
       registros: registrosLimpos,
       atualizar_painel: Boolean(atualizarPainel)
@@ -654,6 +701,7 @@
   return {
     STORAGE_KEY_DESEMPENHO,
     codigoQuestao,
+    normalizarDisciplinaSigla,
     criarBaseQuestoesDoSimulado,
     avaliarResposta,
     parseCsvRespostas,

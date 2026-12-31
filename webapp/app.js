@@ -2390,9 +2390,11 @@ function sincronizarSimuladoOmr(limparGrade = false) {
   const fonte = fonteSel ? fonteSel.value : 'selecao_atual';
   const forcarCinco = obterForcarCincoOpcoesOmr();
 
+  const discPadrao = (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '';
   let novoSim = null;
   if (fonte === 'base_desempenho' && state.desempenho && state.desempenho.questoesBase && state.desempenho.questoesBase.length) {
     const questoesDaBase = state.desempenho.questoesBase.map((q) => ({
+      disciplina: q.disciplina || discPadrao,
       descritor: q.descritor,
       gabarito: q.gabarito,
       alt_e: q.gabarito === 'E' ? 'E' : ''
@@ -2400,7 +2402,8 @@ function sincronizarSimuladoOmr(limparGrade = false) {
     novoSim = window.B2Omr.prepararSimuladoOmr(
       state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
       questoesDaBase,
-      forcarCinco
+      forcarCinco,
+      discPadrao
     );
   } else {
     const { selecionadas } = obterSelecaoSimulado();
@@ -2408,7 +2411,7 @@ function sincronizarSimuladoOmr(limparGrade = false) {
       ? selecionadas
       : state.questoes.filter((q) => q.status_revisao === 'Aprovada');
     const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
-    novoSim = window.B2Omr.prepararSimuladoOmr(titulo, lista, forcarCinco);
+    novoSim = window.B2Omr.prepararSimuladoOmr(titulo, lista, forcarCinco, discPadrao);
   }
 
   const mudouQtd = novoSim.questoes.length !== omrState.simulado.questoes.length;
@@ -2780,7 +2783,8 @@ function garantirBaseQuestoesDesempenho() {
       : state.questoes.filter((q) => q.status_revisao === 'Aprovada').slice(0, 10);
     if (fonte.length) {
       const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
-      const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, fonte);
+      const discPadrao = (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '';
+      const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, fonte, discPadrao);
       state.desempenho.tituloSimulado = base.tituloSimulado;
       state.desempenho.questoesBase = base.questoesBase;
       salvarEstadoDesempenho();
@@ -2796,7 +2800,8 @@ function usarSelecaoSimuladoNoDesempenho() {
     return;
   }
   const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
-  const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, selecionadas);
+  const discPadrao = (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '';
+  const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, selecionadas, discPadrao);
   state.desempenho.tituloSimulado = base.tituloSimulado;
   state.desempenho.questoesBase = base.questoesBase;
   salvarEstadoDesempenho();
@@ -2968,9 +2973,16 @@ function registrarRespostaManualDesempenho(ev) {
     respostas[sel.dataset.qcodigo] = sel.value;
   });
 
+  const discBase = (state.desempenho.questoesBase[0] && state.desempenho.questoesBase[0].disciplina) ||
+    window.B2Desempenho.normalizarDisciplinaSigla(
+      (document.getElementById('simDisciplina') && document.getElementById('simDisciplina').value) || '',
+      '',
+      state.desempenho.tituloSimulado
+    );
   const novoReg = {
     id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     simuladoTitulo: state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
+    disciplina: discBase,
     usuario,
     aluno,
     turma,

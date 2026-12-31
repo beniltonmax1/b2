@@ -51,30 +51,47 @@
     return limpo || fallback;
   }
 
+  function normalizarDisciplinaSigla(disciplina, descritor, titulo) {
+    const d = String(disciplina || '').trim().toUpperCase();
+    if (d === 'LP' || d.includes('PORT') || d.includes('LINGUA') || d.includes('LÍNGUA')) return 'LP';
+    if (d === 'MT' || d.includes('MAT')) return 'MT';
+    const desc = String(descritor || '').trim().toUpperCase();
+    if (/^LP\b|^LP[-_]/.test(desc)) return 'LP';
+    if (/^MT\b|^MT[-_]/.test(desc)) return 'MT';
+    const tit = String(titulo || '').trim().toUpperCase();
+    if (tit.includes('PORTUGUES') || tit.includes('LÍNGUA') || tit.includes('LINGUA') || /\bLP\b/.test(tit)) return 'LP';
+    return 'MT';
+  }
+
   /**
    * Extrai exclusivamente os dados pedagógicos necessários do simulado do b2:
-   * título, número sequencial, descritor, gabarito oficial e conjunto de alternativas (A-D ou A-E).
+   * título, número sequencial, disciplina (LP/MT), descritor, gabarito oficial e alternativas (A-D ou A-E).
    * Sem fonte/origem, sem IDs internos e sem metadados de sistema.
    */
-  function prepararSimuladoOmr(titulo, questoesSelecionadas, forcarCincoOpcoes = null) {
+  function prepararSimuladoOmr(titulo, questoesSelecionadas, forcarCincoOpcoes = null, disciplinaPadrao = '') {
     const lista = Array.isArray(questoesSelecionadas) ? questoesSelecionadas : [];
     const temAltE = lista.some((q) => String((q && q.alt_e) || '').trim().length > 0);
     const usarCinco = forcarCincoOpcoes === null ? temAltE : Boolean(forcarCincoOpcoes);
     const letras = usarCinco ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D'];
+    const tituloLimpo = limparTexto(titulo || 'Simulado SAEB/SAEPE') || 'Simulado SAEB/SAEPE';
 
     const questoes = lista.map((q, idx) => {
       const numero = idx + 1;
       const gabRaw = String((q && q.gabarito) || '').trim().toUpperCase();
+      const desc = limparTexto((q && q.descritor) || 'Geral') || 'Geral';
+      const disc = normalizarDisciplinaSigla((q && q.disciplina) || disciplinaPadrao, desc, tituloLimpo);
       return {
         numero,
         codigo: codigoQuestao(numero),
-        descritor: limparTexto((q && q.descritor) || 'Geral') || 'Geral',
+        disciplina: disc,
+        descritor: desc,
         gabarito: letras.includes(gabRaw) ? gabRaw : (/^[A-E]$/.test(gabRaw) ? gabRaw : '')
       };
     });
 
     return {
-      titulo: limparTexto(titulo || 'Simulado SAEB/SAEPE') || 'Simulado SAEB/SAEPE',
+      titulo: tituloLimpo,
+      disciplina: (questoes[0] && questoes[0].disciplina) || normalizarDisciplinaSigla(disciplinaPadrao, '', tituloLimpo),
       letras,
       questoes
     };
@@ -927,10 +944,13 @@
       const resp = String((respostas && respostas[cod]) || '').trim().toUpperCase();
       respostasLimpas[cod] = resp;
       if (resp && q.gabarito && resp === q.gabarito) acertos++;
+      const desc = q.descritor || 'Geral';
+      const disc = normalizarDisciplinaSigla(q.disciplina || (simuladoOmr && simuladoOmr.disciplina), desc, simuladoOmr && simuladoOmr.titulo);
       return {
         numero: q.numero || idx + 1,
         codigo: cod,
-        descritor: q.descritor || 'Geral',
+        disciplina: disc,
+        descritor: desc,
         gabarito: q.gabarito || ''
       };
     });
@@ -941,6 +961,7 @@
     const registro = {
       id: `omr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       simuladoTitulo: (simuladoOmr && simuladoOmr.titulo) || 'Simulado SAEB/SAEPE',
+      disciplina: (questoesBase[0] && questoesBase[0].disciplina) || 'MT',
       usuario: String(usuario || '').trim().toLowerCase(),
       aluno: limparTexto(aluno),
       turma: limparTexto(turma),
