@@ -782,6 +782,186 @@ th { background: #f8fafc; color: var(--muted); font-weight: 700; }
   flex-wrap: wrap;
 }
 
+/* ==========================================================================
+   Aba Desempenho & Gráficos (v1 independente do b2)
+   ========================================================================== */
+.desemp-subcard {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  background: #f8fafc;
+}
+
+.desemp-subcard h3 {
+  margin: 0 0 10px;
+  font-size: 0.98rem;
+  color: var(--primary);
+}
+
+.desemp-q-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.desemp-q-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+}
+
+.desemp-q-cell select {
+  padding: 4px 6px;
+  font-size: 0.82rem;
+}
+
+.desemp-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.desemp-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.desemp-highlight {
+  border-radius: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+
+.desemp-highlight.best {
+  background: var(--success-bg);
+  border-color: #86efac;
+  color: var(--success);
+}
+
+.desemp-highlight.worst {
+  background: var(--danger-bg);
+  border-color: #fca5a5;
+  color: var(--danger);
+}
+
+.bar-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 110px;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.86rem;
+}
+
+@media (max-width: 640px) {
+  .bar-row {
+    grid-template-columns: 105px 1fr 86px;
+    font-size: 0.8rem;
+  }
+}
+
+.bar-label {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-track {
+  height: 16px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+
+.bar-fill.best { background: var(--success); }
+.bar-fill.worst { background: var(--danger); }
+.bar-fill.turma-0 { background: #1e3a8a; }
+.bar-fill.turma-1 { background: #0284c7; }
+.bar-fill.turma-2 { background: #15803d; }
+.bar-fill.turma-3 { background: #d97706; }
+.bar-fill.turma-4 { background: #7c3aed; }
+.bar-fill.turma-5 { background: #be123c; }
+.bar-fill.media-turma { background: #64748b; }
+
+.bar-val {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.turma-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 0.84rem;
+}
+
+.turma-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.turma-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.desc-group-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.desc-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 0.88rem;
+}
+
+.aluno-compare-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .sim-status-box {
   margin-top: 10px;
   padding: 10px 12px;

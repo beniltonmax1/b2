@@ -111,6 +111,7 @@
       <button class="tab active" data-tab="questoes" data-roles="admin,diretor,professor,aluno" id="tabBtnQuestoes" role="tab">Fila de Questões</button>
       <button class="tab" data-tab="fontes" data-roles="admin" role="tab">Fontes Descobertas</button>
       <button class="tab" data-tab="simulado" data-roles="admin,diretor,professor" role="tab">Montar Simulado</button>
+      <button class="tab" data-tab="desempenho" data-roles="admin,diretor,professor,aluno" id="tabBtnDesempenho" role="tab">Desempenho</button>
       <button class="tab" data-tab="historico" data-roles="admin,diretor,professor,aluno" id="tabBtnHistorico" role="tab">Simulados &amp; Logs</button>
     </nav>
 
@@ -290,7 +291,104 @@
         </div>
       </section>
 
-      <!-- ABA 4: HISTÓRICO E LOGS -->
+      <!-- ABA 4: DESEMPENHO & GRÁFICOS (v1 independente do b2) -->
+      <section id="tab-desempenho" class="tab-panel" data-roles="admin,diretor,professor,aluno">
+        <!-- Entrada local / CSV e registro rápido (restrito a admin, diretor, professor) -->
+        <div class="card" data-roles="admin,diretor,professor" style="margin-bottom: 16px;">
+          <div class="q-top" style="margin-bottom: 10px;">
+            <div>
+              <h2 style="margin:0;">Desempenho &amp; Gráficos (Entrada Local)</h2>
+              <p class="muted" id="desempSimuladoInfo">Base local de respostas do simulado atual (salva apenas neste navegador).</p>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btnDesempUsarSelecao">Usar seleção de Montar Simulado</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDesempExemplo">Carregar exemplo local</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnDesempModeloCsv">Baixar modelo CSV</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btnDesempLimpar">Limpar dados</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <!-- Registro simples de um aluno -->
+            <form id="formDesempRegistro" class="desemp-subcard">
+              <h3>Registrar resposta de aluno</h3>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="desempAlunoNome">Nome do aluno</label>
+                  <input type="text" id="desempAlunoNome" placeholder="Ex.: Ana Clara" required>
+                </div>
+                <div class="field">
+                  <label for="desempAlunoTurma">Turma</label>
+                  <input type="text" id="desempAlunoTurma" placeholder="Ex.: 9º A" required>
+                </div>
+                <div class="field field-full">
+                  <label for="desempAlunoUsuario">Login do aluno (opcional — para o aluno ver o próprio resultado)</label>
+                  <input type="text" id="desempAlunoUsuario" placeholder="Ex.: aluno1">
+                </div>
+                <div class="field field-full">
+                  <label>Respostas por questão (alternativa ou 1 = acerto / 0 = erro)</label>
+                  <div id="desempQuestoesInputs" class="desemp-q-grid"></div>
+                </div>
+                <div class="field field-full">
+                  <button type="submit" class="btn btn-primary btn-sm">Registrar resposta</button>
+                </div>
+              </div>
+            </form>
+
+            <!-- Importação CSV local -->
+            <div class="desemp-subcard">
+              <h3>Importar respostas via CSV</h3>
+              <p class="muted" style="margin-bottom: 8px;">
+                Colunas aceitas: <code>aluno,turma,Q01,Q02,...</code> (opcional: <code>usuario</code>). Valores: alternativa (<code>A</code>–<code>E</code>) ou <code>1</code>/<code>0</code>.
+              </p>
+              <div class="field" style="margin-bottom: 8px;">
+                <label for="desempCsvArquivo">Escolher arquivo .csv</label>
+                <input type="file" id="desempCsvArquivo" accept=".csv,text/csv">
+              </div>
+              <div class="field" style="margin-bottom: 8px;">
+                <label for="desempCsvTexto">Ou colar conteúdo CSV</label>
+                <textarea id="desempCsvTexto" rows="5" placeholder="usuario;aluno;turma;Q01;Q02;Q03&#10;aluno1;Ana Clara;9º A;A;C;B"></textarea>
+              </div>
+              <div class="actions-row">
+                <button type="button" class="btn btn-primary btn-sm" id="btnDesempImportarCsv">Importar CSV</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Resumo rápido -->
+        <div id="desempResumoStrip" class="desemp-kpi-row"></div>
+
+        <!-- BLOCO 1: ACERTOS POR QUESTÃO (destacando maior acerto e maior erro) -->
+        <div class="card" id="blocoDesempQuestoes" data-roles="admin,diretor,professor" style="margin-bottom: 16px;">
+          <h2 style="margin-top:0;">1. Acertos por Questão</h2>
+          <div id="desempDestaquesQuestao" class="desemp-highlight-grid"></div>
+          <div id="desempChartQuestoes" class="bar-chart"></div>
+        </div>
+
+        <!-- BLOCO 2: COMPARATIVO ENTRE TURMAS POR DESCRITOR -->
+        <div class="card" id="blocoDesempTurmas" data-roles="admin,diretor,professor" style="margin-bottom: 16px;">
+          <h2 style="margin-top:0;">2. Comparativo entre Turmas por Descritor</h2>
+          <div id="desempLegendaTurmas" class="turma-legend"></div>
+          <div id="desempChartTurmas" class="stack-sm"></div>
+        </div>
+
+        <!-- BLOCO 3: VISÃO POR ALUNO (restrita a prof/diretor/admin; aluno vê apenas o próprio desempenho + média da turma) -->
+        <div class="card" id="blocoDesempAlunos">
+          <div class="q-top" style="margin-bottom: 10px;">
+            <h2 style="margin:0;" id="tituloBlocoAlunos">3. Visão por Aluno</h2>
+            <div class="actions-row" data-roles="admin,diretor,professor">
+              <select id="desempFiltroTurma">
+                <option value="">Todas as turmas</option>
+              </select>
+              <input type="search" id="desempBuscaAluno" placeholder="Buscar aluno...">
+            </div>
+          </div>
+          <div id="desempVisaoAlunos"></div>
+        </div>
+      </section>
+
+      <!-- ABA 5: HISTÓRICO E LOGS -->
       <section id="tab-historico" class="tab-panel" data-roles="admin,diretor,professor,aluno">
         <div class="card">
           <h2>Simulados Gerados</h2>
@@ -458,6 +556,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="./simulado-export.js"></script>
+  <script src="./desempenho.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

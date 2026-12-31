@@ -51,6 +51,9 @@ const state = {
   googleOAuthClientId: '',
   googleExportBloqueado: false,
   vinculosGoogle: { resumo_usuarios: [], registros: [] },
+  desempenho: window.B2Desempenho
+    ? window.B2Desempenho.carregarEstadoLocal()
+    : { tituloSimulado: '', questoesBase: [], registros: [] },
   descritores: [],
   questoes: [],
   fontesDescobertas: [],
@@ -955,6 +958,7 @@ function renderizarTudo() {
     renderPreviewSimulado();
     renderBarraContaGoogle();
   }
+  renderDesempenho();
   renderHistorico();
 }
 
@@ -2327,6 +2331,423 @@ function renderHistorico() {
 }
 
 // ---------------------------------------------------------------------------
+// Módulo independente "Desempenho & Gráficos" (v1 dentro do b2)
+// ---------------------------------------------------------------------------
+const CORES_TURMA_HEX = ['#1e3a8a', '#0284c7', '#15803d', '#d97706', '#7c3aed', '#be123c'];
+
+function salvarEstadoDesempenho() {
+  if (window.B2Desempenho) {
+    window.B2Desempenho.salvarEstadoLocal(state.desempenho);
+  }
+}
+
+function garantirBaseQuestoesDesempenho() {
+  if (!window.B2Desempenho) return;
+  if (state.desempenho.questoesBase && state.desempenho.questoesBase.length > 0) return;
+
+  // Inicializa apenas a partir das questões aprovadas do próprio b2 (sem fonte/origem nem IDs)
+  if (!ehAluno()) {
+    const { selecionadas } = obterSelecaoSimulado();
+    const fonte = selecionadas.length
+      ? selecionadas
+      : state.questoes.filter((q) => q.status_revisao === 'Aprovada').slice(0, 10);
+    if (fonte.length) {
+      const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+      const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, fonte);
+      state.desempenho.tituloSimulado = base.tituloSimulado;
+      state.desempenho.questoesBase = base.questoesBase;
+      salvarEstadoDesempenho();
+    }
+  }
+}
+
+function usarSelecaoSimuladoNoDesempenho() {
+  if (ehAluno() || !window.B2Desempenho) return;
+  const { selecionadas } = obterSelecaoSimulado();
+  if (!selecionadas.length) {
+    mostrarToast('Não há questões aprovadas na aba Montar Simulado.');
+    return;
+  }
+  const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+  const base = window.B2Desempenho.criarBaseQuestoesDoSimulado(titulo, selecionadas);
+  state.desempenho.tituloSimulado = base.tituloSimulado;
+  state.desempenho.questoesBase = base.questoesBase;
+  salvarEstadoDesempenho();
+  renderDesempenho();
+  mostrarToast(`Base de correção atualizada com ${base.questoesBase.length} questão(ões) de "${base.tituloSimulado}".`);
+}
+
+function carregarExemploDesempenhoLocal() {
+  if (ehAluno() || !window.B2Desempenho) return;
+  garantirBaseQuestoesDesempenho();
+  const exemplo = window.B2Desempenho.gerarDadosExemploLocal(state.desempenho.questoesBase);
+  state.desempenho = exemplo;
+  salvarEstadoDesempenho();
+  renderDesempenho();
+  mostrarToast('Exemplo local carregado (2 turmas, 6 alunos).');
+}
+
+function baixarModeloCsvDesempenho() {
+  if (ehAluno() || !window.B2Desempenho) return;
+  garantirBaseQuestoesDesempenho();
+  const csv = window.B2Desempenho.gerarModeloCsv(state.desempenho.questoesBase);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'modelo_respostas_simulado_b2.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  mostrarToast('Modelo CSV baixado.');
+}
+
+function importarCsvDesempenhoTexto(textoCsv) {
+  if (ehAluno() || !window.B2Desempenho) return;
+  garantirBaseQuestoesDesempenho();
+  const res = window.B2Desempenho.parseCsvRespostas(textoCsv, state.desempenho.questoesBase);
+  if (!res.registros.length) {
+    mostrarToast(res.erros[0] || 'Nenhum registro válido encontrado no CSV.');
+    return;
+  }
+  state.desempenho.questoesBase = res.questoesBase;
+  if (!state.desempenho.tituloSimulado) {
+    state.desempenho.tituloSimulado = 'Simulado (CSV Local)';
+  }
+  state.desempenho.registros = [...state.desempenho.registros, ...res.registros];
+  salvarEstadoDesempenho();
+  renderDesempenho();
+  const aviso = res.erros.length ? ` (${res.erros.length} linha(s) ignorada(s))` : '';
+  mostrarToast(`${res.registros.length} registro(s) importado(s) do CSV${aviso}.`);
+}
+
+function registrarRespostaManualDesempenho(ev) {
+  ev.preventDefault();
+  if (ehAluno() || !window.B2Desempenho) return;
+  garantirBaseQuestoesDesempenho();
+  if (!state.desempenho.questoesBase.length) {
+    mostrarToast('Configure primeiro a base clicando em "Usar seleção de Montar Simulado" ou importe um CSV.');
+    return;
+  }
+
+  const aluno = document.getElementById('desempAlunoNome').value.trim();
+  const turma = document.getElementById('desempAlunoTurma').value.trim();
+  const usuario = document.getElementById('desempAlunoUsuario').value.trim().toLowerCase();
+  if (!aluno || !turma) {
+    mostrarToast('Informe o nome do aluno e a turma.');
+    return;
+  }
+
+  const respostas = {};
+  document.querySelectorAll('#desempQuestoesInputs select[data-qcodigo]').forEach((sel) => {
+    respostas[sel.dataset.qcodigo] = sel.value;
+  });
+
+  state.desempenho.registros.push({
+    id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    usuario,
+    aluno,
+    turma,
+    respostas,
+    criadoEm: new Date().toISOString()
+  });
+
+  salvarEstadoDesempenho();
+  document.getElementById('desempAlunoNome').value = '';
+  document.getElementById('desempAlunoUsuario').value = '';
+  renderDesempenho();
+  mostrarToast(`Respostas de "${aluno}" (${turma}) registradas.`);
+}
+
+function renderInputsQuestoesDesempenho() {
+  const cont = document.getElementById('desempQuestoesInputs');
+  if (!cont || ehAluno()) return;
+  const base = state.desempenho.questoesBase || [];
+  if (!base.length) {
+    cont.innerHTML = '<div class="muted" style="grid-column:1/-1;">Clique em "Usar seleção de Montar Simulado" ou "Carregar exemplo local" para montar as questões.</div>';
+    return;
+  }
+  cont.innerHTML = base.map((q) => `
+    <label class="desemp-q-cell">
+      <span><strong>${escapeHtml(q.codigo)}</strong> <span class="muted">${escapeHtml(q.descritor || '')}</span></span>
+      <select data-qcodigo="${escapeHtml(q.codigo)}">
+        <option value="">—</option>
+        <option value="A">A</option>
+        <option value="B">B</option>
+        <option value="C">C</option>
+        <option value="D">D</option>
+        <option value="E">E</option>
+        <option value="1">1 (Acerto)</option>
+        <option value="0">0 (Erro)</option>
+      </select>
+    </label>
+  `).join('');
+}
+
+function renderDesempenho() {
+  if (!window.B2Desempenho || !perfilAtual()) return;
+  garantirBaseQuestoesDesempenho();
+
+  const infoEl = document.getElementById('desempSimuladoInfo');
+  if (infoEl && !ehAluno()) {
+    const qtdQ = (state.desempenho.questoesBase || []).length;
+    const qtdR = (state.desempenho.registros || []).length;
+    infoEl.textContent = `Simulado em análise: ${state.desempenho.tituloSimulado || 'Sem título'} • ${qtdQ} questão(ões) na base • ${qtdR} aluno(s) registrado(s) localmente.`;
+  }
+
+  renderInputsQuestoesDesempenho();
+
+  const statsBrutas = window.B2Desempenho.calcularEstatisticasDesempenho(state.desempenho);
+  const visao = window.B2Desempenho.filtrarVisaoParaPerfil(statsBrutas, state.sessao);
+  const stripEl = document.getElementById('desempResumoStrip');
+  const tituloAlunosEl = document.getElementById('tituloBlocoAlunos');
+  const alunosCont = document.getElementById('desempVisaoAlunos');
+
+  // VISÃO RESTRITA DO ALUNO: apenas o próprio desempenho + média da turma
+  if (visao.modoAluno) {
+    if (tituloAlunosEl) tituloAlunosEl.textContent = 'Meu Desempenho vs Média da Turma';
+
+    if (!visao.meuDesempenho) {
+      stripEl.innerHTML = '';
+      alunosCont.innerHTML = `
+        <div class="info-banner" style="margin-bottom:0;">
+          Ainda não há respostas registradas para o seu usuário (<strong>${escapeHtml((state.sessao && (state.sessao.nome || state.sessao.usuario)) || 'Aluno')}</strong>) neste navegador.
+        </div>
+      `;
+      return;
+    }
+
+    const meu = visao.meuDesempenho;
+    const mediaTurma = visao.mediaTurmaPct;
+    const diff = meu.diffMediaTurma;
+    const sinalDiff = diff > 0 ? `+${diff}` : `${diff}`;
+    const clsDiff = diff >= 0 ? 'kpi-value' : 'kpi-value kpi-warn';
+
+    stripEl.innerHTML = `
+      <div class="kpi-card">
+        <span class="kpi-label">Seu Desempenho (${escapeHtml(meu.turma)})</span>
+        <strong class="kpi-value">${meu.pctAcerto}%</strong>
+        <small class="muted">${meu.acertos} de ${meu.total} acertos</small>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Média da Turma (${escapeHtml(meu.turma)})</span>
+        <strong class="kpi-value kpi-info">${mediaTurma}%</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Diferença para a Turma</span>
+        <strong class="${clsDiff}">${sinalDiff} p.p.</strong>
+      </div>
+    `;
+
+    const barrasDesc = (visao.comparativoAluno || []).map((item) => `
+      <div class="desc-group-card">
+        <div class="desc-group-head">
+          <strong>${escapeHtml(item.descritor)}</strong>
+          <span class="muted">Você: <strong>${item.meuPct}%</strong> • Turma: <strong>${item.mediaTurmaPct}%</strong></span>
+        </div>
+        <div class="bar-chart">
+          <div class="bar-row">
+            <span class="bar-label">Seu acerto</span>
+            <div class="bar-track"><div class="bar-fill turma-0" style="width:${Math.min(100, item.meuPct)}%"></div></div>
+            <span class="bar-val">${item.meuPct}%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">Média da turma</span>
+            <div class="bar-track"><div class="bar-fill media-turma" style="width:${Math.min(100, item.mediaTurmaPct)}%"></div></div>
+            <span class="bar-val">${item.mediaTurmaPct}%</span>
+          </div>
+        </div>
+      </div>
+    `).join('');
+
+    alunosCont.innerHTML = `
+      <div class="aluno-compare-card">
+        <div class="bar-chart">
+          <div class="bar-row">
+            <span class="bar-label">Você (${escapeHtml(meu.aluno)})</span>
+            <div class="bar-track"><div class="bar-fill best" style="width:${Math.min(100, meu.pctAcerto)}%"></div></div>
+            <span class="bar-val">${meu.pctAcerto}%</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">Média (${escapeHtml(meu.turma)})</span>
+            <div class="bar-track"><div class="bar-fill media-turma" style="width:${Math.min(100, mediaTurma)}%"></div></div>
+            <span class="bar-val">${mediaTurma}%</span>
+          </div>
+        </div>
+        ${barrasDesc ? `<div><h3 style="margin:0 0 8px;font-size:0.95rem;color:var(--primary);">Desempenho por Descritor</h3><div class="stack-sm">${barrasDesc}</div></div>` : ''}
+      </div>
+    `;
+    return;
+  }
+
+  // VISÃO COMPLETA (admin, diretor, professor)
+  if (tituloAlunosEl) tituloAlunosEl.textContent = '3. Visão por Aluno';
+  const stats = visao.stats;
+
+  if (stats.vazio) {
+    stripEl.innerHTML = '';
+    document.getElementById('desempDestaquesQuestao').innerHTML = '';
+    document.getElementById('desempChartQuestoes').innerHTML =
+      '<div class="muted">Registre respostas ou importe um CSV acima (ou clique em "Carregar exemplo local") para visualizar os gráficos.</div>';
+    document.getElementById('desempLegendaTurmas').innerHTML = '';
+    document.getElementById('desempChartTurmas').innerHTML =
+      '<div class="muted">Sem dados de turmas por descritor ainda.</div>';
+    alunosCont.innerHTML = '<div class="muted">Nenhum aluno registrado ainda.</div>';
+    return;
+  }
+
+  stripEl.innerHTML = `
+    <div class="kpi-card">
+      <span class="kpi-label">Alunos Registrados</span>
+      <strong class="kpi-value">${stats.totalAlunos}</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Questões Avaliadas</span>
+      <strong class="kpi-value">${stats.totalQuestoes}</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Média Geral</span>
+      <strong class="kpi-value kpi-info">${stats.mediaGeralPct}%</strong>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Turmas</span>
+      <strong class="kpi-value">${stats.turmas.length}</strong>
+    </div>
+  `;
+
+  // BLOCO 1: Acertos por questão (destacando maior acerto e maior erro)
+  const destEl = document.getElementById('desempDestaquesQuestao');
+  const qBest = stats.maiorAcerto;
+  const qWorst = stats.maiorErro;
+  destEl.innerHTML = `
+    <div class="desemp-highlight best">
+      <strong>Maior acerto:</strong> ${escapeHtml(qBest.codigo)} (${escapeHtml(qBest.descritor)}) —
+      <strong>${qBest.pctAcerto}%</strong> (${qBest.acertos}/${qBest.total} acertos)
+    </div>
+    <div class="desemp-highlight worst">
+      <strong>Maior erro:</strong> ${escapeHtml(qWorst.codigo)} (${escapeHtml(qWorst.descritor)}) —
+      <strong>${qWorst.pctErro}% de erro</strong> (${qWorst.erros}/${qWorst.total} erros • ${qWorst.pctAcerto}% de acerto)
+    </div>
+  `;
+
+  document.getElementById('desempChartQuestoes').innerHTML = stats.porQuestao.map((q) => {
+    const ehBest = qBest && q.codigo === qBest.codigo;
+    const ehWorst = qWorst && q.codigo === qWorst.codigo && qWorst.pctErro > 0;
+    const clsFill = ehBest ? 'best' : (ehWorst ? 'worst' : '');
+    const tag = ehBest
+      ? ' ★'
+      : (ehWorst ? ' !' : '');
+    return `
+      <div class="bar-row">
+        <span class="bar-label" title="${escapeHtml(q.codigo)} — ${escapeHtml(q.descritor)}">${escapeHtml(q.codigo)} (${escapeHtml(q.descritor)})${tag}</span>
+        <div class="bar-track">
+          <div class="bar-fill ${clsFill}" style="width:${Math.min(100, q.pctAcerto)}%"></div>
+        </div>
+        <span class="bar-val">${q.pctAcerto}% (${q.acertos}/${q.total})</span>
+      </div>
+    `;
+  }).join('');
+
+  // BLOCO 2: Comparativo entre turmas por descritor
+  const legEl = document.getElementById('desempLegendaTurmas');
+  legEl.innerHTML = stats.turmas.map((t, idx) => `
+    <span class="turma-legend-item">
+      <span class="turma-dot" style="background:${CORES_TURMA_HEX[idx % CORES_TURMA_HEX.length]}"></span>
+      ${escapeHtml(t)} (Média: ${stats.mediaPorTurma[t]}%)
+    </span>
+  `).join('');
+
+  document.getElementById('desempChartTurmas').innerHTML = stats.comparativoTurmasPorDescritor.map((grupo) => `
+    <div class="desc-group-card">
+      <div class="desc-group-head">
+        <strong>${escapeHtml(grupo.descritor)}</strong>
+        <span class="badge badge-blue">Média geral: ${grupo.mediaGeralPct}%</span>
+      </div>
+      <div class="bar-chart">
+        ${grupo.porTurma.map((pt, tIdx) => `
+          <div class="bar-row">
+            <span class="bar-label">${escapeHtml(pt.turma)}</span>
+            <div class="bar-track">
+              <div class="bar-fill turma-${tIdx % 6}" style="width:${Math.min(100, pt.pctAcerto)}%"></div>
+            </div>
+            <span class="bar-val">${pt.pctAcerto}% (${pt.acertos}/${pt.total})</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+
+  // BLOCO 3: Visão por aluno (professor, diretor, admin)
+  const selTurma = document.getElementById('desempFiltroTurma');
+  if (selTurma) {
+    const atual = selTurma.value;
+    selTurma.innerHTML = '<option value="">Todas as turmas</option>' +
+      stats.turmas.map((t) => `<option value="${escapeHtml(t)}" ${t === atual ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
+  }
+  const filtroTurma = selTurma ? selTurma.value : '';
+  const buscaAluno = (document.getElementById('desempBuscaAluno') && document.getElementById('desempBuscaAluno').value.trim().toLowerCase()) || '';
+
+  const alunosFiltrados = stats.porAluno.filter((a) => {
+    if (filtroTurma && a.turma !== filtroTurma) return false;
+    if (buscaAluno && !`${a.aluno} ${a.turma}`.toLowerCase().includes(buscaAluno)) return false;
+    return true;
+  });
+
+  if (!alunosFiltrados.length) {
+    alunosCont.innerHTML = '<div class="muted">Nenhum aluno encontrado para o filtro selecionado.</div>';
+    return;
+  }
+
+  alunosCont.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Aluno</th>
+            <th>Turma</th>
+            <th>Acertos</th>
+            <th style="min-width:160px;">Desempenho</th>
+            <th>vs Média da Turma</th>
+            <th>Ação</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${alunosFiltrados.map((a) => {
+            const diffStr = a.diffMediaTurma > 0 ? `+${a.diffMediaTurma}` : `${a.diffMediaTurma}`;
+            const badgeCls = a.diffMediaTurma >= 0 ? 'badge-green' : 'badge-warn';
+            return `
+              <tr>
+                <td><strong>${escapeHtml(a.aluno)}</strong></td>
+                <td>${escapeHtml(a.turma)}</td>
+                <td>${a.acertos}/${a.total}</td>
+                <td>
+                  <div class="bar-track" style="height:12px;margin-bottom:2px;">
+                    <div class="bar-fill ${a.pctAcerto >= 70 ? 'best' : (a.pctAcerto < 50 ? 'worst' : '')}" style="width:${Math.min(100, a.pctAcerto)}%"></div>
+                  </div>
+                  <small><strong>${a.pctAcerto}%</strong></small>
+                </td>
+                <td><span class="badge ${badgeCls}">${diffStr} p.p.</span> <small class="muted">(turma: ${a.mediaTurmaPct}%)</small></td>
+                <td>
+                  <button type="button" class="btn btn-secondary btn-sm btn-rem-desemp" data-reg-id="${escapeHtml(a.id)}">Remover</button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  alunosCont.querySelectorAll('.btn-rem-desemp').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const regId = btn.dataset.regId;
+      state.desempenho.registros = state.desempenho.registros.filter((r) => r.id !== regId);
+      salvarEstadoDesempenho();
+      renderDesempenho();
+      mostrarToast('Registro removido.');
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Inicialização e eventos
 // ---------------------------------------------------------------------------
 function init() {
@@ -2415,6 +2836,52 @@ function init() {
       });
     });
   }
+
+  // Aba Desempenho & Gráficos (v1 independente do b2)
+  const btnUsarSel = document.getElementById('btnDesempUsarSelecao');
+  if (btnUsarSel) btnUsarSel.addEventListener('click', usarSelecaoSimuladoNoDesempenho);
+  const btnExDesemp = document.getElementById('btnDesempExemplo');
+  if (btnExDesemp) btnExDesemp.addEventListener('click', carregarExemploDesempenhoLocal);
+  const btnModCsv = document.getElementById('btnDesempModeloCsv');
+  if (btnModCsv) btnModCsv.addEventListener('click', baixarModeloCsvDesempenho);
+  const btnLimparDesemp = document.getElementById('btnDesempLimpar');
+  if (btnLimparDesemp) {
+    btnLimparDesemp.addEventListener('click', () => {
+      state.desempenho.registros = [];
+      salvarEstadoDesempenho();
+      renderDesempenho();
+      mostrarToast('Registros locais de desempenho limpos.');
+    });
+  }
+  const formDesemp = document.getElementById('formDesempRegistro');
+  if (formDesemp) formDesemp.addEventListener('submit', registrarRespostaManualDesempenho);
+  const inpCsvArq = document.getElementById('desempCsvArquivo');
+  if (inpCsvArq) {
+    inpCsvArq.addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const txt = String(reader.result || '');
+        const ta = document.getElementById('desempCsvTexto');
+        if (ta) ta.value = txt;
+        importarCsvDesempenhoTexto(txt);
+        inpCsvArq.value = '';
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+  const btnImpCsv = document.getElementById('btnDesempImportarCsv');
+  if (btnImpCsv) {
+    btnImpCsv.addEventListener('click', () => {
+      const txt = (document.getElementById('desempCsvTexto') && document.getElementById('desempCsvTexto').value) || '';
+      importarCsvDesempenhoTexto(txt);
+    });
+  }
+  const selFiltroTurma = document.getElementById('desempFiltroTurma');
+  if (selFiltroTurma) selFiltroTurma.addEventListener('change', renderDesempenho);
+  const inpBuscaAluno = document.getElementById('desempBuscaAluno');
+  if (inpBuscaAluno) inpBuscaAluno.addEventListener('input', renderDesempenho);
 
   // Modal de visualização limpa do simulado (Aluno / Professor)
   const modalViewer = document.getElementById('modalVisualizacaoSimulado');
