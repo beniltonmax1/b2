@@ -1114,6 +1114,65 @@ th { background: #f8fafc; color: var(--muted); font-weight: 700; }
   font-weight: 600;
 }
 
+/* ==========================================================================
+   Gerenciador de Turmas do 9º Ano
+   ========================================================================== */
+.turmas-manager {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.turmas-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.turma-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.turma-chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--danger);
+  font-weight: 800;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.turma-chip-remove:hover {
+  opacity: 0.75;
+}
+
+.turmas-add-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.turmas-add-row input {
+  flex: 1 1 160px;
+  max-width: 240px;
+}
+
 .sim-status-box {
   margin-top: 10px;
   padding: 10px 12px;

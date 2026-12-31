@@ -221,12 +221,13 @@
               <div class="field">
                 <label for="simAno">Ano / Etapa</label>
                 <select id="simAno">
-                  <option value="6º ano">6º ano</option>
-                  <option value="7º ano">7º ano</option>
-                  <option value="8º ano">8º ano</option>
-                  <option value="9º ano" selected>9º ano</option>
-                  <option value="">Todos</option>
+                  <option value="9º ano" selected>9º ano (foco principal)</option>
+                  <option value="">Todo o banco (6º ao 9º ano)</option>
                 </select>
+              </div>
+              <div class="field">
+                <label for="simTurma">Turma (9º ano)</label>
+                <select id="simTurma"></select>
               </div>
               <div class="field">
                 <label for="simSistema">Sistema</label>
@@ -239,6 +240,17 @@
               <div class="field">
                 <label for="simQtd">Máximo de questões</label>
                 <input type="number" id="simQtd" min="1" max="100" value="20">
+              </div>
+              <div class="field field-full">
+                <label>Turmas ativas do 9º ano (usadas em Montar Simulado, OMR e Desempenho)</label>
+                <div class="turmas-manager">
+                  <div id="listaTurmas9Ano" class="turmas-chips"></div>
+                  <div class="turmas-add-row">
+                    <input type="text" id="inpNovaTurma9Ano" placeholder="Ex.: 9º E ou E" maxlength="30">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnAddTurma9Ano">Incluir turma</button>
+                  </div>
+                  <small class="muted">Excluir uma turma aqui remove apenas da lista ativa, sem apagar resultados históricos.</small>
+                </div>
               </div>
               <div class="field field-full">
                 <label class="checkbox-inline">
@@ -337,9 +349,8 @@
             <h2 style="margin-top:0;">1. Identificar Aluno e Ler Cartão</h2>
             <div class="form-grid" style="margin-bottom: 12px;">
               <div class="field">
-                <label for="omrTurma">Turma</label>
-                <input type="text" id="omrTurma" list="omrTurmasList" placeholder="Ex.: 9º A" required>
-                <datalist id="omrTurmasList"></datalist>
+                <label for="omrTurma">Turma (9º ano)</label>
+                <select id="omrTurma" required></select>
               </div>
               <div class="field">
                 <label for="omrAlunoNome">Nome do aluno</label>
@@ -434,8 +445,8 @@
                   <input type="text" id="desempAlunoNome" placeholder="Ex.: Ana Clara" required>
                 </div>
                 <div class="field">
-                  <label for="desempAlunoTurma">Turma</label>
-                  <input type="text" id="desempAlunoTurma" placeholder="Ex.: 9º A" required>
+                  <label for="desempAlunoTurma">Turma (9º ano)</label>
+                  <select id="desempAlunoTurma" required></select>
                 </div>
                 <div class="field field-full">
                   <label for="desempAlunoUsuario">Login do aluno (opcional — para o aluno ver o próprio resultado)</label>

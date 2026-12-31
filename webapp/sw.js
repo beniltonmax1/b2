@@ -1,4 +1,4 @@
-const CACHE_NAME = 'saeb-saepe-pwa-v12';
+const CACHE_NAME = 'saeb-saepe-pwa-v13';
 const ASSETS = [
   './',
   './index.html',

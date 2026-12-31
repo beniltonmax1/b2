@@ -12,6 +12,8 @@
 
 const STORAGE_KEY = 'saeb_saepe_pwa_config_v1';
 const SESSION_KEY = 'saeb_saepe_pwa_session_v1';
+const TURMAS_9ANO_STORAGE_KEY = 'saeb_saepe_b2_turmas_9ano_v1';
+const TURMAS_9ANO_PADRAO = ['9º A', '9º B', '9º C', '9º D'];
 const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw00SPx1fCVtFcEnQRmqd-Uvp-4M-nIUXeFWKOgIQqs5DurHflU1vaNzXuskdffQUT4/exec';
 // Fallback configurável no frontend caso GOOGLE_OAUTH_CLIENT_ID não esteja no Apps Script
 const DEFAULT_GOOGLE_OAUTH_CLIENT_ID = '';
@@ -48,6 +50,7 @@ const RE_TABELA_QUADRO = /(tabela|quadro|grade|agenda|calend[aá]rio|card[aá]pi
 const state = {
   config: carregarConfig(),
   sessao: carregarSessao(),
+  turmas9Ano: carregarTurmas9Ano(),
   googleOAuthClientId: '',
   googleExportBloqueado: false,
   vinculosGoogle: { resumo_usuarios: [], registros: [] },
@@ -230,6 +233,132 @@ function carregarConfig() {
   } catch {
     return {};
   }
+}
+
+function normalizarNomeTurma9Ano(entrada) {
+  let raw = String(entrada || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  // Remove prefixo redundante "9º ano", "9o", "9°", "9" e padroniza como "9º <SUFIXO>"
+  const match9 = raw.match(/^9\s*[º°o]?\s*(?:ano\s*)?(.*)$/i);
+  let sufixo = match9 ? match9[1].trim() : raw;
+  if (!sufixo) return '';
+  if (sufixo.length <= 2) {
+    sufixo = sufixo.toUpperCase();
+  }
+  return `9º ${sufixo}`;
+}
+
+function carregarTurmas9Ano() {
+  try {
+    const raw = localStorage.getItem(TURMAS_9ANO_STORAGE_KEY);
+    if (!raw) return [...TURMAS_9ANO_PADRAO];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.length) return [...TURMAS_9ANO_PADRAO];
+    const unicas = [];
+    const vistas = new Set();
+    parsed.forEach((item) => {
+      const norm = normalizarNomeTurma9Ano(item);
+      const chave = norm.toLowerCase();
+      if (norm && !vistas.has(chave)) {
+        vistas.add(chave);
+        unicas.push(norm);
+      }
+    });
+    return unicas.length ? unicas : [...TURMAS_9ANO_PADRAO];
+  } catch {
+    return [...TURMAS_9ANO_PADRAO];
+  }
+}
+
+function salvarTurmas9Ano(lista) {
+  state.turmas9Ano = Array.isArray(lista) && lista.length ? [...lista] : [...TURMAS_9ANO_PADRAO];
+  try {
+    localStorage.setItem(TURMAS_9ANO_STORAGE_KEY, JSON.stringify(state.turmas9Ano));
+  } catch {
+    // Ignora falha de storage
+  }
+}
+
+function preencherSelectTurma(el, turmas, incluirOpcaoTodas = false) {
+  if (!el) return;
+  const atual = el.value;
+  const opcoes = [];
+  if (incluirOpcaoTodas) {
+    opcoes.push('<option value="">Todas as turmas (9º ano)</option>');
+  }
+  turmas.forEach((t) => {
+    opcoes.push(`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`);
+  });
+  el.innerHTML = opcoes.join('');
+  if (atual && turmas.includes(atual)) {
+    el.value = atual;
+  } else if (!incluirOpcaoTodas && turmas.length) {
+    el.value = turmas[0];
+  } else {
+    el.value = '';
+  }
+}
+
+function preencherSeletoresTurmas9Ano() {
+  const ativas = state.turmas9Ano && state.turmas9Ano.length ? state.turmas9Ano : [...TURMAS_9ANO_PADRAO];
+  preencherSelectTurma(document.getElementById('simTurma'), ativas, true);
+  preencherSelectTurma(document.getElementById('omrTurma'), ativas, false);
+  preencherSelectTurma(document.getElementById('desempAlunoTurma'), ativas, false);
+}
+
+function renderGerenciadorTurmas9Ano() {
+  if (ehAluno()) return;
+  const cont = document.getElementById('listaTurmas9Ano');
+  if (!cont) return;
+  const ativas = state.turmas9Ano && state.turmas9Ano.length ? state.turmas9Ano : [...TURMAS_9ANO_PADRAO];
+
+  cont.innerHTML = ativas.map((t) => `
+    <span class="turma-chip">
+      <span>${escapeHtml(t)}</span>
+      <button type="button" class="turma-chip-remove" data-turma="${escapeHtml(t)}" title="Remover ${escapeHtml(t)} da lista ativa" aria-label="Remover ${escapeHtml(t)}">&times;</button>
+    </span>
+  `).join('');
+
+  cont.querySelectorAll('.turma-chip-remove').forEach((btn) => {
+    btn.addEventListener('click', () => removerTurma9Ano(btn.dataset.turma));
+  });
+}
+
+function adicionarTurma9Ano(entrada) {
+  if (!(ehAdmin() || ehDiretor() || ehProfessor())) return;
+  const nome = normalizarNomeTurma9Ano(entrada);
+  if (!nome) {
+    mostrarToast('Informe o nome ou letra da turma de 9º ano (ex.: 9º E ou E).');
+    return;
+  }
+  const existe = state.turmas9Ano.some((t) => t.toLowerCase() === nome.toLowerCase());
+  if (existe) {
+    mostrarToast(`A turma "${nome}" já está na lista ativa.`);
+    return;
+  }
+  const novaLista = [...state.turmas9Ano, nome].sort((a, b) =>
+    a.localeCompare(b, 'pt-BR', { numeric: true })
+  );
+  salvarTurmas9Ano(novaLista);
+  renderGerenciadorTurmas9Ano();
+  preencherSeletoresTurmas9Ano();
+  renderDesempenho();
+  mostrarToast(`Turma "${nome}" incluída.`);
+}
+
+function removerTurma9Ano(nomeTurma) {
+  if (!(ehAdmin() || ehDiretor() || ehProfessor())) return;
+  if (state.turmas9Ano.length <= 1) {
+    mostrarToast('Mantenha pelo menos uma turma ativa do 9º ano.');
+    return;
+  }
+  // Remove apenas da lista ativa no localStorage — nunca apaga registros históricos
+  const novaLista = state.turmas9Ano.filter((t) => t !== nomeTurma);
+  salvarTurmas9Ano(novaLista);
+  renderGerenciadorTurmas9Ano();
+  preencherSeletoresTurmas9Ano();
+  renderDesempenho();
+  mostrarToast(`Turma "${nomeTurma}" removida da lista ativa (histórico preservado).`);
 }
 
 function salvarConfig(cfg) {
@@ -976,6 +1105,8 @@ function renderizarTudo() {
     renderFontes();
   }
   if (ehAdmin() || ehDiretor() || ehProfessor()) {
+    renderGerenciadorTurmas9Ano();
+    preencherSeletoresTurmas9Ano();
     renderSeletorDescritores();
     renderPreviewSimulado();
     renderBarraContaGoogle();
@@ -2424,16 +2555,7 @@ function sincronizarSimuladoOmr(limparGrade = false) {
 }
 
 function atualizarDatalistTurmasOmr() {
-  const dl = document.getElementById('omrTurmasList');
-  if (!dl) return;
-  const turmas = new Set();
-  ((state.desempenho && state.desempenho.registros) || []).forEach((r) => {
-    if (r && r.turma) turmas.add(String(r.turma).trim());
-  });
-  dl.innerHTML = [...turmas]
-    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
-    .map((t) => `<option value="${escapeHtml(t)}"></option>`)
-    .join('');
+  preencherSeletoresTurmas9Ano();
 }
 
 function renderCorrigirGabarito() {
@@ -3228,8 +3350,11 @@ function renderDesempenho() {
   const selTurma = document.getElementById('desempFiltroTurma');
   if (selTurma) {
     const atual = selTurma.value;
+    // Reúne turmas ativas + turmas históricas já lançadas (excluir turma ativa não oculta histórico)
+    const turmasFiltro = [...new Set([...(state.turmas9Ano || []), ...(stats.turmas || [])])]
+      .sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
     selTurma.innerHTML = '<option value="">Todas as turmas</option>' +
-      stats.turmas.map((t) => `<option value="${escapeHtml(t)}" ${t === atual ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
+      turmasFiltro.map((t) => `<option value="${escapeHtml(t)}" ${t === atual ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('');
   }
   const filtroTurma = selTurma ? selTurma.value : '';
   const buscaAluno = (document.getElementById('desempBuscaAluno') && document.getElementById('desempBuscaAluno').value.trim().toLowerCase()) || '';
@@ -3351,6 +3476,24 @@ function init() {
     ev.preventDefault();
     abrirSimuladoNoAplicativo();
   });
+
+  // Gerenciador de turmas de 9º ano (admin, diretor, professor)
+  const inpNovaTurma = document.getElementById('inpNovaTurma9Ano');
+  const btnAddTurma = document.getElementById('btnAddTurma9Ano');
+  if (btnAddTurma && inpNovaTurma) {
+    const incluirTurmaHandler = () => {
+      adicionarTurma9Ano(inpNovaTurma.value);
+      inpNovaTurma.value = '';
+      inpNovaTurma.focus();
+    };
+    btnAddTurma.addEventListener('click', incluirTurmaHandler);
+    inpNovaTurma.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        incluirTurmaHandler();
+      }
+    });
+  }
   document.getElementById('btnAbrirNoApp').addEventListener('click', abrirSimuladoNoAplicativo);
   document.getElementById('btnBaixarPdf').addEventListener('click', baixarPdfLocal);
   document.getElementById('btnCriarGoogleDocs').addEventListener('click', () => criarSimuladoNoGoogle('docs'));
