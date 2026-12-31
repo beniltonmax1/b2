@@ -787,12 +787,22 @@ function aplicarPermissoesPerfil() {
 }
 
 function ativarAba(nome) {
+  if (nome !== 'corrigir') {
+    pararCameraOmr();
+  }
   document.querySelectorAll('.tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === nome);
   });
   document.querySelectorAll('.tab-panel').forEach((p) => {
     p.classList.toggle('active', p.id === `tab-${nome}`);
   });
+  if (nome === 'corrigir' && !ehAluno()) {
+    sincronizarSimuladoOmr(false);
+    renderCorrigirGabarito();
+  }
+  if (nome === 'desempenho') {
+    renderDesempenho();
+  }
 }
 
 async function realizarLoginRemoto(ev) {
@@ -860,6 +870,7 @@ function limparTokenGoogleOAuth(revogar = false) {
 }
 
 function encerrarSessaoLocal(aviso = '') {
+  pararCameraOmr();
   limparTokenGoogleOAuth(true);
   salvarSessao(null);
   imageCache.clear();
@@ -957,6 +968,8 @@ function renderizarTudo() {
     renderSeletorDescritores();
     renderPreviewSimulado();
     renderBarraContaGoogle();
+    sincronizarSimuladoOmr(false);
+    renderCorrigirGabarito();
   }
   renderDesempenho();
   renderHistorico();
@@ -2331,6 +2344,426 @@ function renderHistorico() {
 }
 
 // ---------------------------------------------------------------------------
+// Módulo nativo "Corrigir Gabarito" (OMR local no b2 + integração Desempenho)
+// ---------------------------------------------------------------------------
+const omrState = {
+  simulado: { titulo: '', letras: ['A', 'B', 'C', 'D'], questoes: [] },
+  respostas: {},
+  statusPorQuestao: {},
+  stream: null
+};
+
+function mostrarStatusOmr(tipo, mensagem) {
+  const el = document.getElementById('omrStatusBanner');
+  if (!el) return;
+  if (!mensagem) {
+    el.className = 'sim-status-box hidden';
+    el.textContent = '';
+    return;
+  }
+  el.className = `sim-status-box status-${tipo || 'info'}`;
+  el.textContent = mensagem;
+}
+
+function obterForcarCincoOpcoesOmr() {
+  const sel = document.getElementById('omrOpcoesLetras');
+  const val = sel ? sel.value : 'auto';
+  if (val === '5') return true;
+  if (val === '4') return false;
+  return null;
+}
+
+function sincronizarSimuladoOmr(limparGrade = false) {
+  if (ehAluno() || !window.B2Omr) return;
+  const fonteSel = document.getElementById('omrFonteSimulado');
+  const fonte = fonteSel ? fonteSel.value : 'selecao_atual';
+  const forcarCinco = obterForcarCincoOpcoesOmr();
+
+  let novoSim = null;
+  if (fonte === 'base_desempenho' && state.desempenho && state.desempenho.questoesBase && state.desempenho.questoesBase.length) {
+    const questoesDaBase = state.desempenho.questoesBase.map((q) => ({
+      descritor: q.descritor,
+      gabarito: q.gabarito,
+      alt_e: q.gabarito === 'E' ? 'E' : ''
+    }));
+    novoSim = window.B2Omr.prepararSimuladoOmr(
+      state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
+      questoesDaBase,
+      forcarCinco
+    );
+  } else {
+    const { selecionadas } = obterSelecaoSimulado();
+    const lista = selecionadas.length
+      ? selecionadas
+      : state.questoes.filter((q) => q.status_revisao === 'Aprovada');
+    const titulo = (document.getElementById('simTitulo') && document.getElementById('simTitulo').value.trim()) || 'Simulado SAEB/SAEPE';
+    novoSim = window.B2Omr.prepararSimuladoOmr(titulo, lista, forcarCinco);
+  }
+
+  const mudouQtd = novoSim.questoes.length !== omrState.simulado.questoes.length;
+  omrState.simulado = novoSim;
+
+  if (limparGrade || mudouQtd) {
+    omrState.respostas = {};
+    omrState.statusPorQuestao = {};
+  }
+}
+
+function atualizarDatalistTurmasOmr() {
+  const dl = document.getElementById('omrTurmasList');
+  if (!dl) return;
+  const turmas = new Set();
+  ((state.desempenho && state.desempenho.registros) || []).forEach((r) => {
+    if (r && r.turma) turmas.add(String(r.turma).trim());
+  });
+  dl.innerHTML = [...turmas]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    .map((t) => `<option value="${escapeHtml(t)}"></option>`)
+    .join('');
+}
+
+function renderCorrigirGabarito() {
+  if (ehAluno() || !window.B2Omr) return;
+  const sim = omrState.simulado;
+  const resumoEl = document.getElementById('omrSimuladoResumo');
+  if (resumoEl) {
+    const rangeLetras = sim.letras.length === 5 ? 'A–E' : 'A–D';
+    resumoEl.textContent = sim.questoes.length
+      ? `Simulado ativo: ${sim.titulo} • ${sim.questoes.length} questão(ões) • Bolhas ${rangeLetras} • Gabarito e descritores carregados automaticamente do banco.`
+      : 'Nenhuma questão aprovada disponível para este simulado. Ajuste os filtros na aba "Montar Simulado".';
+  }
+  atualizarDatalistTurmasOmr();
+  renderGradeManualOmr();
+}
+
+function renderGradeManualOmr() {
+  const gradeEl = document.getElementById('omrGradeManual');
+  const resumoEl = document.getElementById('omrResumoLeitura');
+  if (!gradeEl || !resumoEl) return;
+
+  const sim = omrState.simulado;
+  if (!sim.questoes.length) {
+    resumoEl.innerHTML = 'Selecione questões aprovadas na aba <strong>Montar Simulado</strong> para corrigir.';
+    gradeEl.innerHTML = '';
+    return;
+  }
+
+  let acertos = 0;
+  let respondidas = 0;
+  let ambiguas = 0;
+
+  sim.questoes.forEach((q) => {
+    const resp = String(omrState.respostas[q.codigo] || '').toUpperCase();
+    const st = omrState.statusPorQuestao[q.codigo] || (resp ? 'manual' : 'branco');
+    if (resp) respondidas++;
+    if (st === 'ambigua') ambiguas++;
+    if (resp && q.gabarito && resp === q.gabarito) acertos++;
+  });
+
+  const total = sim.questoes.length;
+  const pct = total > 0 ? Math.round((acertos / total) * 1000) / 10 : 0;
+  const emBranco = total - respondidas;
+  resumoEl.innerHTML =
+    `<strong>Acertos: ${acertos}/${total} (${pct}%)</strong> • ` +
+    `Respondidas: <strong>${respondidas}</strong> • ` +
+    `Em branco: <strong>${emBranco}</strong>` +
+    (ambiguas > 0 ? ` • <span style="color:var(--warn);"><strong>${ambiguas} para conferir</strong></span>` : '');
+
+  gradeEl.innerHTML = sim.questoes.map((q) => {
+    const resp = String(omrState.respostas[q.codigo] || '').toUpperCase();
+    const st = omrState.statusPorQuestao[q.codigo] || (resp ? 'manual' : 'branco');
+    const acertou = Boolean(resp && q.gabarito && resp === q.gabarito);
+    const errou = Boolean(resp && q.gabarito && resp !== q.gabarito);
+
+    let rowCls = 'omr-grade-row';
+    if (st === 'ambigua') rowCls += ' status-ambigua';
+    else if (acertou) rowCls += ' status-acerto';
+    else if (errou) rowCls += ' status-erro';
+
+    const badgeSt = st === 'ambigua'
+      ? '<span class="badge badge-warn">Conferir</span>'
+      : (acertou
+          ? '<span class="badge badge-green">Acerto</span>'
+          : (errou ? `<span class="badge badge-red">Gab: ${escapeHtml(q.gabarito)}</span>` : ''));
+
+    const botoes = sim.letras.map((letra) => {
+      let btnCls = 'omr-bubble-btn';
+      if (resp === letra) {
+        btnCls += acertou ? ' selected-ok' : (errou ? ' selected-err' : ' selected');
+      }
+      return `<button type="button" class="${btnCls}" data-qcod="${escapeHtml(q.codigo)}" data-letra="${letra}">${letra}</button>`;
+    }).join('');
+
+    const btnBranco = `<button type="button" class="omr-bubble-btn blank-btn ${!resp ? 'selected' : ''}" data-qcod="${escapeHtml(q.codigo)}" data-letra="">Branco</button>`;
+
+    return `
+      <div class="${rowCls}">
+        <div class="omr-grade-info">
+          <strong>${escapeHtml(q.codigo)}</strong>
+          <span class="muted">${escapeHtml(q.descritor)}</span>
+          ${badgeSt}
+        </div>
+        <div class="omr-bubble-btns">
+          ${botoes}
+          ${btnBranco}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  gradeEl.querySelectorAll('.omr-bubble-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const qcod = btn.dataset.qcod;
+      const letra = btn.dataset.letra || '';
+      omrState.respostas[qcod] = letra;
+      omrState.statusPorQuestao[qcod] = letra ? 'manual' : 'branco';
+      renderGradeManualOmr();
+    });
+  });
+}
+
+async function baixarCartaoOmrAtual() {
+  if (ehAluno() || !window.B2Omr) return;
+  sincronizarSimuladoOmr(false);
+  if (!omrState.simulado.questoes.length) {
+    mostrarToast('Não há questões selecionadas para gerar a Folha-Resposta.');
+    return;
+  }
+  try {
+    const res = await window.B2Omr.baixarFolhaRespostaPdf(omrState.simulado);
+    if (res && res.metodo === 'jspdf') {
+      mostrarStatusOmr('ok', `Folha-Resposta "${res.nomeArquivo}" baixada em PDF/A4 com 4 marcas fiduciais (sem fonte/origem).`);
+      mostrarToast('Folha-Resposta OMR baixada em PDF/A4.');
+    } else {
+      mostrarStatusOmr('ok', 'Janela de impressão A4 da Folha-Resposta aberta localmente.');
+    }
+  } catch (err) {
+    mostrarStatusOmr('err', (err && err.message) || 'Não foi possível gerar a Folha-Resposta.');
+  }
+}
+
+async function abrirCameraOmr() {
+  if (ehAluno()) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    mostrarStatusOmr('warn', 'Este navegador não suporta acesso direto à câmera. Use "Ler de Foto" ou a Grade Rápida ao lado.');
+    return;
+  }
+  pararCameraOmr();
+  mostrarStatusOmr('info', 'Solicitando acesso à câmera...');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 960 }
+      },
+      audio: false
+    });
+    omrState.stream = stream;
+    const video = document.getElementById('omrVideo');
+    video.srcObject = stream;
+    await video.play();
+
+    document.getElementById('omrCameraWrap').classList.remove('hidden');
+    document.getElementById('btnOmrAbrirCamera').classList.add('hidden');
+    document.getElementById('btnOmrCapturar').classList.remove('hidden');
+    document.getElementById('btnOmrFecharCamera').classList.remove('hidden');
+    mostrarStatusOmr('info', 'Câmera ativa. Enquadre as 4 marcas dos cantos da folha e clique em "Capturar e Ler Cartão".');
+  } catch {
+    mostrarStatusOmr('warn', 'Não foi possível abrir a câmera (permissão negada ou sem câmera). Use "Ler de Foto" ou a Grade Rápida manual.');
+  }
+}
+
+function pararCameraOmr() {
+  if (omrState.stream) {
+    try {
+      omrState.stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      // Ignora erro ao parar tracks
+    }
+    omrState.stream = null;
+  }
+  const video = document.getElementById('omrVideo');
+  if (video) video.srcObject = null;
+  const wrap = document.getElementById('omrCameraWrap');
+  if (wrap) wrap.classList.add('hidden');
+  const btnAbrir = document.getElementById('btnOmrAbrirCamera');
+  if (btnAbrir) btnAbrir.classList.remove('hidden');
+  const btnCap = document.getElementById('btnOmrCapturar');
+  if (btnCap) btnCap.classList.add('hidden');
+  const btnFechar = document.getElementById('btnOmrFecharCamera');
+  if (btnFechar) btnFechar.classList.add('hidden');
+}
+
+function processarImagemNoMotorOmr(origemCanvasOuImg) {
+  if (!window.B2Omr) return;
+  sincronizarSimuladoOmr(false);
+  if (!omrState.simulado.questoes.length) {
+    mostrarStatusOmr('warn', 'Selecione um simulado com questões antes de ler o cartão.');
+    return;
+  }
+
+  const origW = origemCanvasOuImg.videoWidth || origemCanvasOuImg.naturalWidth || origemCanvasOuImg.width || 0;
+  const origH = origemCanvasOuImg.videoHeight || origemCanvasOuImg.naturalHeight || origemCanvasOuImg.height || 0;
+  if (!origW || !origH) {
+    mostrarStatusOmr('err', 'Imagem inválida para leitura.');
+    return;
+  }
+
+  // Redimensiona mantendo proporção para largura/altura máxima de 1200px (rápido no celular)
+  const maxLado = 1200;
+  const escala = Math.min(1, maxLado / Math.max(origW, origH));
+  const w = Math.max(1, Math.round(origW * escala));
+  const h = Math.max(1, Math.round(origH * escala));
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = w;
+  workCanvas.height = h;
+  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+  wCtx.drawImage(origemCanvasOuImg, 0, 0, w, h);
+
+  const imgData = wCtx.getImageData(0, 0, w, h);
+  const resultado = window.B2Omr.lerCartaoOmrDePixels(imgData, omrState.simulado);
+
+  const previewWrap = document.getElementById('omrPreviewWrap');
+  const previewCanvas = document.getElementById('omrPreviewCanvas');
+  if (previewWrap && previewCanvas) {
+    previewWrap.classList.remove('hidden');
+    window.B2Omr.desenharPreviaOmrNoCanvas(previewCanvas, workCanvas, resultado);
+  }
+
+  if (!resultado.ok) {
+    mostrarStatusOmr(
+      'warn',
+      `${resultado.motivo || 'Não foi possível detectar os 4 cantos.'} Tente melhorar a luz/enquadramento ou preencha rapidamente na Grade Rápida ao lado.`
+    );
+    mostrarToast('4 cantos não detectados — ajuste o enquadramento ou use a grade manual.');
+    return;
+  }
+
+  omrState.respostas = {};
+  omrState.statusPorQuestao = {};
+  resultado.leituras.forEach((it) => {
+    omrState.respostas[it.codigo] = it.marcada;
+    omrState.statusPorQuestao[it.codigo] = it.status;
+  });
+
+  renderGradeManualOmr();
+
+  const { acertos, total, pctAcerto, ambiguas, emBranco } = resultado.resumo;
+  const tipo = ambiguas > 0 ? 'warn' : 'ok';
+  const msg =
+    `Leitura concluída: ${acertos}/${total} acertos (${pctAcerto}%). ` +
+    (ambiguas > 0 ? `${ambiguas} questão(ões) ambígua(s) destacada(s) em amarelo para revisão. ` : '') +
+    (emBranco > 0 ? `${emBranco} em branco. ` : '') +
+    'Confira na grade ao lado e clique em "Confirmar e Salvar no Desempenho".';
+
+  mostrarStatusOmr(tipo, msg);
+  mostrarToast(`Cartão lido: ${acertos}/${total} (${pctAcerto}%).`);
+}
+
+function capturarELerCameraOmr() {
+  const video = document.getElementById('omrVideo');
+  if (!video || !omrState.stream) {
+    mostrarStatusOmr('warn', 'Abra a câmera primeiro.');
+    return;
+  }
+  processarImagemNoMotorOmr(video);
+}
+
+function lerFotoArquivoOmr(file) {
+  if (!file) return;
+  const urlObj = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    try {
+      processarImagemNoMotorOmr(img);
+    } finally {
+      URL.revokeObjectURL(urlObj);
+    }
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(urlObj);
+    mostrarStatusOmr('err', 'Não foi possível abrir a imagem selecionada.');
+  };
+  img.src = urlObj;
+}
+
+function confirmarESalvarOmrNoDesempenho() {
+  if (ehAluno() || !window.B2Desempenho) return;
+  const sim = omrState.simulado;
+  if (!sim.questoes.length) {
+    mostrarToast('Nenhum simulado carregado para salvar.');
+    return;
+  }
+
+  const turma = (document.getElementById('omrTurma').value || '').trim();
+  const aluno = (document.getElementById('omrAlunoNome').value || '').trim();
+  const usuario = (document.getElementById('omrAlunoUsuario').value || '').trim().toLowerCase();
+
+  if (!turma || !aluno) {
+    mostrarStatusOmr('warn', 'Informe a Turma e o Nome do aluno antes de confirmar.');
+    mostrarToast('Informe a turma e o nome do aluno.');
+    return;
+  }
+
+  // Garante que a base de questões em Desempenho reflita o simulado do b2 corrigido
+  const novaBase = sim.questoes.map((q) => ({
+    numero: q.numero,
+    codigo: q.codigo,
+    descritor: q.descritor,
+    gabarito: q.gabarito
+  }));
+
+  const baseAtual = state.desempenho.questoesBase || [];
+  const baseDiferente = baseAtual.length !== novaBase.length ||
+    baseAtual.some((q, i) => q.gabarito !== novaBase[i].gabarito || q.descritor !== novaBase[i].descritor);
+
+  if (!baseAtual.length || (baseDiferente && (!state.desempenho.registros || !state.desempenho.registros.length))) {
+    state.desempenho.tituloSimulado = sim.titulo;
+    state.desempenho.questoesBase = novaBase;
+  } else if (baseDiferente) {
+    // Mantém registros já lançados apenas se o simulado tiver o mesmo número de questões; senão atualiza base com aviso
+    state.desempenho.tituloSimulado = sim.titulo;
+    state.desempenho.questoesBase = novaBase;
+  }
+
+  const respostasCopia = {};
+  let acertos = 0;
+  sim.questoes.forEach((q) => {
+    const resp = String(omrState.respostas[q.codigo] || '').toUpperCase();
+    respostasCopia[q.codigo] = resp;
+    if (resp && q.gabarito && resp === q.gabarito) acertos++;
+  });
+
+  state.desempenho.registros.push({
+    id: `omr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    usuario,
+    aluno,
+    turma,
+    respostas: respostasCopia,
+    criadoEm: new Date().toISOString()
+  });
+
+  salvarEstadoDesempenho();
+  renderDesempenho();
+  atualizarDatalistTurmasOmr();
+
+  const pct = Math.round((acertos / sim.questoes.length) * 1000) / 10;
+  mostrarStatusOmr('ok', `Salvo em Desempenho: ${aluno} (${turma}) — ${acertos}/${sim.questoes.length} acertos (${pct}%). Pronto para o próximo aluno.`);
+  mostrarToast(`${aluno}: ${acertos}/${sim.questoes.length} (${pct}%) salvo no Desempenho!`);
+
+  // Prepara rapidamente para o próximo aluno da mesma turma
+  document.getElementById('omrAlunoNome').value = '';
+  document.getElementById('omrAlunoUsuario').value = '';
+  omrState.respostas = {};
+  omrState.statusPorQuestao = {};
+  const previewWrap = document.getElementById('omrPreviewWrap');
+  if (previewWrap) previewWrap.classList.add('hidden');
+  renderGradeManualOmr();
+}
+
+// ---------------------------------------------------------------------------
 // Módulo independente "Desempenho & Gráficos" (v1 dentro do b2)
 // ---------------------------------------------------------------------------
 const CORES_TURMA_HEX = ['#1e3a8a', '#0284c7', '#15803d', '#d97706', '#7c3aed', '#be123c'];
@@ -2836,6 +3269,59 @@ function init() {
       });
     });
   }
+
+  // Aba Corrigir Gabarito (OMR nativo do b2)
+  const btnOmrPdf = document.getElementById('btnOmrBaixarCartao');
+  if (btnOmrPdf) btnOmrPdf.addEventListener('click', baixarCartaoOmrAtual);
+  const btnOmrAtu = document.getElementById('btnOmrAtualizarBase');
+  if (btnOmrAtu) {
+    btnOmrAtu.addEventListener('click', () => {
+      sincronizarSimuladoOmr(false);
+      renderCorrigirGabarito();
+      mostrarToast('Simulado de referência atualizado.');
+    });
+  }
+  ['omrFonteSimulado', 'omrOpcoesLetras'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', () => {
+      sincronizarSimuladoOmr(false);
+      renderCorrigirGabarito();
+    });
+  });
+  const btnCamAbrir = document.getElementById('btnOmrAbrirCamera');
+  if (btnCamAbrir) btnCamAbrir.addEventListener('click', abrirCameraOmr);
+  const btnCamCap = document.getElementById('btnOmrCapturar');
+  if (btnCamCap) btnCamCap.addEventListener('click', capturarELerCameraOmr);
+  const btnCamFechar = document.getElementById('btnOmrFecharCamera');
+  if (btnCamFechar) btnCamFechar.addEventListener('click', () => {
+    pararCameraOmr();
+    mostrarStatusOmr('', '');
+  });
+  const inpOmrFoto = document.getElementById('inpOmrFotoArquivo');
+  if (inpOmrFoto) {
+    inpOmrFoto.addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      lerFotoArquivoOmr(file);
+      inpOmrFoto.value = '';
+    });
+  }
+  const btnOmrLimpar = document.getElementById('btnOmrLimparGrade');
+  if (btnOmrLimpar) {
+    btnOmrLimpar.addEventListener('click', () => {
+      omrState.respostas = {};
+      omrState.statusPorQuestao = {};
+      const pw = document.getElementById('omrPreviewWrap');
+      if (pw) pw.classList.add('hidden');
+      mostrarStatusOmr('', '');
+      renderGradeManualOmr();
+    });
+  }
+  const btnOmrSalvar = document.getElementById('btnOmrConfirmarSalvar');
+  if (btnOmrSalvar) btnOmrSalvar.addEventListener('click', confirmarESalvarOmrNoDesempenho);
+  const btnOmrVerGraf = document.getElementById('btnOmrIrDesempenho');
+  if (btnOmrVerGraf) btnOmrVerGraf.addEventListener('click', () => ativarAba('desempenho'));
 
   // Aba Desempenho & Gráficos (v1 independente do b2)
   const btnUsarSel = document.getElementById('btnDesempUsarSelecao');

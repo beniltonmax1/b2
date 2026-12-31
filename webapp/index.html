@@ -111,6 +111,7 @@
       <button class="tab active" data-tab="questoes" data-roles="admin,diretor,professor,aluno" id="tabBtnQuestoes" role="tab">Fila de Questões</button>
       <button class="tab" data-tab="fontes" data-roles="admin" role="tab">Fontes Descobertas</button>
       <button class="tab" data-tab="simulado" data-roles="admin,diretor,professor" role="tab">Montar Simulado</button>
+      <button class="tab" data-tab="corrigir" data-roles="admin,diretor,professor" id="tabBtnCorrigir" role="tab">Corrigir Gabarito</button>
       <button class="tab" data-tab="desempenho" data-roles="admin,diretor,professor,aluno" id="tabBtnDesempenho" role="tab">Desempenho</button>
       <button class="tab" data-tab="historico" data-roles="admin,diretor,professor,aluno" id="tabBtnHistorico" role="tab">Simulados &amp; Logs</button>
     </nav>
@@ -291,7 +292,121 @@
         </div>
       </section>
 
-      <!-- ABA 4: DESEMPENHO & GRÁFICOS (v1 independente do b2) -->
+      <!-- ABA 4: CORRIGIR GABARITO (OMR nativo do b2) -->
+      <section id="tab-corrigir" class="tab-panel" data-roles="admin,diretor,professor">
+        <div class="card" style="margin-bottom: 16px;">
+          <div class="q-top" style="margin-bottom: 10px;">
+            <div>
+              <h2 style="margin:0;">Corrigir Gabarito (Cartão OMR)</h2>
+              <p class="muted" id="omrSimuladoResumo">
+                O gabarito oficial e os descritores são carregados automaticamente do simulado montado no aplicativo.
+              </p>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn btn-primary" id="btnOmrBaixarCartao">
+                Baixar Folha-Resposta (PDF/A4)
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnOmrAtualizarBase">
+                Atualizar da seleção
+              </button>
+            </div>
+          </div>
+
+          <div class="filters-bar" style="margin-bottom: 0;">
+            <div class="field field-grow">
+              <label for="omrFonteSimulado">Simulado de referência</label>
+              <select id="omrFonteSimulado">
+                <option value="selecao_atual">Seleção atual da aba "Montar Simulado"</option>
+                <option value="base_desempenho">Base atual da aba "Desempenho"</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="omrOpcoesLetras">Bolhas do cartão</label>
+              <select id="omrOpcoesLetras">
+                <option value="auto">Automático (A–D ou A–E)</option>
+                <option value="4">A–D (4 opções)</option>
+                <option value="5">A–E (5 opções)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Coluna Esquerda: Identificação + Câmera / Foto + Prévia Anotada -->
+          <div class="card">
+            <h2 style="margin-top:0;">1. Identificar Aluno e Ler Cartão</h2>
+            <div class="form-grid" style="margin-bottom: 12px;">
+              <div class="field">
+                <label for="omrTurma">Turma</label>
+                <input type="text" id="omrTurma" list="omrTurmasList" placeholder="Ex.: 9º A" required>
+                <datalist id="omrTurmasList"></datalist>
+              </div>
+              <div class="field">
+                <label for="omrAlunoNome">Nome do aluno</label>
+                <input type="text" id="omrAlunoNome" placeholder="Ex.: Ana Clara" required>
+              </div>
+              <div class="field field-full">
+                <label for="omrAlunoUsuario">Login do aluno (opcional — vincula à visão individual em Desempenho)</label>
+                <input type="text" id="omrAlunoUsuario" placeholder="Ex.: aluno1">
+              </div>
+            </div>
+
+            <div class="actions-row" style="margin-bottom: 10px;">
+              <button type="button" class="btn btn-primary" id="btnOmrAbrirCamera">Abrir Câmera</button>
+              <button type="button" class="btn btn-success hidden" id="btnOmrCapturar">Capturar e Ler Cartão</button>
+              <button type="button" class="btn btn-secondary hidden" id="btnOmrFecharCamera">Fechar Câmera</button>
+              <label class="btn btn-secondary" style="margin:0;cursor:pointer;">
+                Ler de Foto
+                <input type="file" id="inpOmrFotoArquivo" accept="image/*" capture="environment" class="hidden">
+              </label>
+            </div>
+
+            <div id="omrCameraWrap" class="omr-camera-wrap hidden">
+              <video id="omrVideo" autoplay playsinline muted></video>
+              <div class="omr-guide-overlay" aria-hidden="true">
+                <span class="omr-corner tl"></span>
+                <span class="omr-corner tr"></span>
+                <span class="omr-corner bl"></span>
+                <span class="omr-corner br"></span>
+              </div>
+              <div class="omr-guide-tip">Enquadre as 4 marcas dos cantos da Folha-Resposta dentro da guia.</div>
+            </div>
+
+            <div id="omrStatusBanner" class="sim-status-box hidden" role="status" aria-live="polite"></div>
+
+            <div id="omrPreviewWrap" class="omr-preview-wrap hidden">
+              <h3 style="margin:10px 0 6px;font-size:0.92rem;color:var(--primary);">Prévia da Leitura OMR</h3>
+              <canvas id="omrPreviewCanvas" class="omr-preview-canvas"></canvas>
+              <p class="muted" style="margin-top:4px;font-size:0.78rem;">
+                Verde: acerto • Vermelho: erro • Âmbar: bolha ambígua/fraca (ajuste ao lado antes de confirmar).
+              </p>
+            </div>
+          </div>
+
+          <!-- Coluna Direita: Conferência & Fallback Manual em Grade Rápida -->
+          <div class="card">
+            <div class="q-top" style="margin-bottom: 8px;">
+              <h2 style="margin:0;">2. Conferir e Confirmar (Grade Rápida)</h2>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnOmrLimparGrade">Limpar grade</button>
+            </div>
+            <p class="muted" style="margin-bottom: 10px;">
+              Revise a leitura da câmera ou marque diretamente na grade abaixo caso falte luz ou haja rasura.
+            </p>
+            <div id="omrResumoLeitura" class="info-banner"></div>
+            <div id="omrGradeManual" class="omr-grade-list"></div>
+            <div class="actions-row" style="margin-top: 12px;">
+              <button type="button" class="btn btn-success" id="btnOmrConfirmarSalvar">
+                Confirmar e Salvar no Desempenho
+              </button>
+              <button type="button" class="btn btn-secondary" id="btnOmrIrDesempenho">
+                Ver Gráficos em Desempenho
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 5: DESEMPENHO & GRÁFICOS (v1 independente do b2) -->
       <section id="tab-desempenho" class="tab-panel" data-roles="admin,diretor,professor,aluno">
         <!-- Entrada local / CSV e registro rápido (restrito a admin, diretor, professor) -->
         <div class="card" data-roles="admin,diretor,professor" style="margin-bottom: 16px;">
@@ -557,6 +672,7 @@
 
   <script src="./simulado-export.js"></script>
   <script src="./desempenho.js"></script>
+  <script src="./omr-b2.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
