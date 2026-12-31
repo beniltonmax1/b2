@@ -945,6 +945,17 @@ async function sincronizarDados() {
       : { resumo_usuarios: [], registros: [] };
     pill.textContent = 'Conectado à Planilha';
     pill.className = 'status-pill status-ok';
+    if (perfil === 'aluno' && window.B2Desempenho) {
+      try {
+        const resDesempAluno = await apiAppsGet('listar_resultados_desempenho');
+        if (resDesempAluno && Array.isArray(resDesempAluno.registros) && resDesempAluno.registros.length) {
+          state.desempenho = window.B2Desempenho.mesclarRegistrosDaPlanilha(state.desempenho, resDesempAluno);
+          salvarEstadoDesempenho();
+        }
+      } catch {
+        // Mantém backup local se offline ou sem resultados remotos
+      }
+    }
     renderizarTudo();
     mostrarToast('Dados sincronizados com Google Sheets.');
   } catch (err) {
@@ -2690,7 +2701,7 @@ function lerFotoArquivoOmr(file) {
 }
 
 function confirmarESalvarOmrNoDesempenho() {
-  if (ehAluno() || !window.B2Desempenho) return;
+  if (ehAluno() || !window.B2Desempenho || !window.B2Omr) return;
   const sim = omrState.simulado;
   if (!sim.questoes.length) {
     mostrarToast('Nenhum simulado carregado para salvar.');
@@ -2707,51 +2718,34 @@ function confirmarESalvarOmrNoDesempenho() {
     return;
   }
 
-  // Garante que a base de questões em Desempenho reflita o simulado do b2 corrigido
-  const novaBase = sim.questoes.map((q) => ({
-    numero: q.numero,
-    codigo: q.codigo,
-    descritor: q.descritor,
-    gabarito: q.gabarito
-  }));
-
-  const baseAtual = state.desempenho.questoesBase || [];
-  const baseDiferente = baseAtual.length !== novaBase.length ||
-    baseAtual.some((q, i) => q.gabarito !== novaBase[i].gabarito || q.descritor !== novaBase[i].descritor);
-
-  if (!baseAtual.length || (baseDiferente && (!state.desempenho.registros || !state.desempenho.registros.length))) {
-    state.desempenho.tituloSimulado = sim.titulo;
-    state.desempenho.questoesBase = novaBase;
-  } else if (baseDiferente) {
-    // Mantém registros já lançados apenas se o simulado tiver o mesmo número de questões; senão atualiza base com aviso
-    state.desempenho.tituloSimulado = sim.titulo;
-    state.desempenho.questoesBase = novaBase;
-  }
-
-  const respostasCopia = {};
-  let acertos = 0;
-  sim.questoes.forEach((q) => {
-    const resp = String(omrState.respostas[q.codigo] || '').toUpperCase();
-    respostasCopia[q.codigo] = resp;
-    if (resp && q.gabarito && resp === q.gabarito) acertos++;
-  });
-
-  state.desempenho.registros.push({
-    id: `omr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    usuario,
-    aluno,
+  const { registro, questoesBase, acertos, total, pctAcerto } = window.B2Omr.montarRegistroCorrecaoOmr({
+    simuladoOmr: sim,
     turma,
-    respostas: respostasCopia,
-    criadoEm: new Date().toISOString()
+    aluno,
+    usuario,
+    respostas: omrState.respostas
   });
 
+  state.desempenho.tituloSimulado = sim.titulo;
+  state.desempenho.questoesBase = questoesBase;
+  state.desempenho.registros.push(registro);
+
+  // Backup imediato em localStorage + atualização instantânea dos gráficos no PWA
   salvarEstadoDesempenho();
   renderDesempenho();
   atualizarDatalistTurmasOmr();
 
-  const pct = Math.round((acertos / sim.questoes.length) * 1000) / 10;
-  mostrarStatusOmr('ok', `Salvo em Desempenho: ${aluno} (${turma}) — ${acertos}/${sim.questoes.length} acertos (${pct}%). Pronto para o próximo aluno.`);
-  mostrarToast(`${aluno}: ${acertos}/${sim.questoes.length} (${pct}%) salvo no Desempenho!`);
+  mostrarStatusOmr('ok', `Salvo em Desempenho: ${aluno} (${turma}) — ${acertos}/${total} acertos (${pctAcerto}%). Enviando para a planilha...`);
+  mostrarToast(`${aluno}: ${acertos}/${total} (${pctAcerto}%) salvo!`);
+
+  // Envio automático para Resultados_Simulados no backend (mantém backup local se offline)
+  enviarRegistrosDesempenhoParaPlanilha([registro], { silencioso: true, atualizarPainel: false }).then((enviado) => {
+    if (enviado) {
+      mostrarStatusOmr('ok', `Salvo no app e na planilha (Resultados_Simulados): ${aluno} (${turma}) — ${acertos}/${total} (${pctAcerto}%). Pronto para o próximo aluno.`);
+    } else if (!state.modoDemo && temBackendConfigurado()) {
+      mostrarStatusOmr('warn', `Salvo localmente: ${aluno} (${turma}) — ${acertos}/${total} (${pctAcerto}%). Sem conexão com a planilha agora; use "Sincronizar com a Planilha" na aba Desempenho.`);
+    }
+  });
 
   // Prepara rapidamente para o próximo aluno da mesma turma
   document.getElementById('omrAlunoNome').value = '';
@@ -2833,6 +2827,104 @@ function baixarModeloCsvDesempenho() {
   mostrarToast('Modelo CSV baixado.');
 }
 
+function atualizarBotaoSyncDesempenho() {
+  const btn = document.getElementById('btnDesempSincronizarPlanilha');
+  if (!btn || !window.B2Desempenho) return;
+  const pend = window.B2Desempenho.contarRegistrosPendentes(state.desempenho);
+  btn.textContent = pend > 0
+    ? `Sincronizar com a Planilha (${pend})`
+    : 'Sincronizar com a Planilha';
+}
+
+async function enviarRegistrosDesempenhoParaPlanilha(registrosEspecificos = null, { silencioso = false, atualizarPainel = false } = {}) {
+  if (ehAluno() || !window.B2Desempenho) return false;
+  if (state.modoDemo || !temBackendConfigurado()) return false;
+
+  const payload = window.B2Desempenho.prepararPayloadPlanilha(state.desempenho, {
+    apenasPendentes: !registrosEspecificos,
+    registrosEspecificos,
+    atualizarPainel
+  });
+  if (!payload.registros.length) return true;
+
+  try {
+    const res = await apiAppsPost('salvar_resultados_desempenho', payload);
+    window.B2Desempenho.marcarRegistrosSincronizados(state.desempenho, res.ids_sincronizados || []);
+    salvarEstadoDesempenho();
+    atualizarBotaoSyncDesempenho();
+    if (!silencioso) {
+      mostrarToast(`Planilha atualizada (${res.itens_inseridos || 0} item(ns) salvo(s)).`);
+    }
+    return true;
+  } catch (err) {
+    atualizarBotaoSyncDesempenho();
+    if (!silencioso) {
+      mostrarToast(`Backup mantido localmente; falha ao enviar para a planilha: ${err.message}`);
+    }
+    return false;
+  }
+}
+
+async function sincronizarDesempenhoComPlanilha() {
+  if (ehAluno() || !window.B2Desempenho) return;
+  if (state.modoDemo || !temBackendConfigurado()) {
+    mostrarToast('Conecte-se à planilha (login ativo) para sincronizar os resultados.');
+    return;
+  }
+
+  const btn = document.getElementById('btnDesempSincronizarPlanilha');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Sincronizando...';
+  }
+
+  try {
+    const pendAntes = window.B2Desempenho.contarRegistrosPendentes(state.desempenho);
+    let inseridos = 0;
+    let painelAtualizado = false;
+
+    if (pendAntes > 0) {
+      const payload = window.B2Desempenho.prepararPayloadPlanilha(state.desempenho, {
+        apenasPendentes: true,
+        atualizarPainel: true
+      });
+      if (payload.registros.length) {
+        const resEnv = await apiAppsPost('salvar_resultados_desempenho', payload);
+        inseridos = Number(resEnv.itens_inseridos || 0);
+        painelAtualizado = Boolean(resEnv.painel_atualizado);
+        window.B2Desempenho.marcarRegistrosSincronizados(state.desempenho, resEnv.ids_sincronizados || []);
+        salvarEstadoDesempenho();
+      }
+    }
+
+    // Atualiza o Painel_Desempenho mesmo se não havia pendentes novos
+    if (!painelAtualizado) {
+      try {
+        await apiAppsPost('atualizar_painel_desempenho', {});
+        painelAtualizado = true;
+      } catch {
+        // Segue com a leitura dos resultados
+      }
+    }
+
+    const resLista = await apiAppsGet('listar_resultados_desempenho');
+    if (resLista && Array.isArray(resLista.registros) && resLista.registros.length) {
+      state.desempenho = window.B2Desempenho.mesclarRegistrosDaPlanilha(state.desempenho, resLista);
+      salvarEstadoDesempenho();
+    }
+
+    renderDesempenho();
+    mostrarToast(
+      `Sincronizado com a planilha (${inseridos} novo(s) item(ns) enviado(s)${painelAtualizado ? ' e Painel_Desempenho atualizado' : ''}).`
+    );
+  } catch (err) {
+    mostrarToast(`Falha ao sincronizar com a planilha (dados locais preservados): ${err.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+    atualizarBotaoSyncDesempenho();
+  }
+}
+
 function importarCsvDesempenhoTexto(textoCsv) {
   if (ehAluno() || !window.B2Desempenho) return;
   garantirBaseQuestoesDesempenho();
@@ -2850,6 +2942,8 @@ function importarCsvDesempenhoTexto(textoCsv) {
   renderDesempenho();
   const aviso = res.erros.length ? ` (${res.erros.length} linha(s) ignorada(s))` : '';
   mostrarToast(`${res.registros.length} registro(s) importado(s) do CSV${aviso}.`);
+
+  enviarRegistrosDesempenhoParaPlanilha(res.registros, { silencioso: true, atualizarPainel: false });
 }
 
 function registrarRespostaManualDesempenho(ev) {
@@ -2874,20 +2968,27 @@ function registrarRespostaManualDesempenho(ev) {
     respostas[sel.dataset.qcodigo] = sel.value;
   });
 
-  state.desempenho.registros.push({
+  const novoReg = {
     id: `reg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    simuladoTitulo: state.desempenho.tituloSimulado || 'Simulado SAEB/SAEPE',
     usuario,
     aluno,
     turma,
+    origem: 'manual',
     respostas,
-    criadoEm: new Date().toISOString()
-  });
+    criadoEm: new Date().toISOString(),
+    sincronizadoPlanilha: false
+  };
+
+  state.desempenho.registros.push(novoReg);
 
   salvarEstadoDesempenho();
   document.getElementById('desempAlunoNome').value = '';
   document.getElementById('desempAlunoUsuario').value = '';
   renderDesempenho();
   mostrarToast(`Respostas de "${aluno}" (${turma}) registradas.`);
+
+  enviarRegistrosDesempenhoParaPlanilha([novoReg], { silencioso: true, atualizarPainel: false });
 }
 
 function renderInputsQuestoesDesempenho() {
@@ -2923,8 +3024,11 @@ function renderDesempenho() {
   if (infoEl && !ehAluno()) {
     const qtdQ = (state.desempenho.questoesBase || []).length;
     const qtdR = (state.desempenho.registros || []).length;
-    infoEl.textContent = `Simulado em análise: ${state.desempenho.tituloSimulado || 'Sem título'} • ${qtdQ} questão(ões) na base • ${qtdR} aluno(s) registrado(s) localmente.`;
+    const qtdPend = window.B2Desempenho.contarRegistrosPendentes(state.desempenho);
+    const sufixoSync = qtdPend > 0 ? ` • ${qtdPend} pendente(s) de sincronização` : ' • sincronizado';
+    infoEl.textContent = `Simulado em análise: ${state.desempenho.tituloSimulado || 'Sem título'} • ${qtdQ} questão(ões) na base • ${qtdR} aluno(s) registrado(s)${qtdR > 0 ? sufixoSync : ''}.`;
   }
+  atualizarBotaoSyncDesempenho();
 
   renderInputsQuestoesDesempenho();
 
@@ -3326,6 +3430,8 @@ function init() {
   // Aba Desempenho & Gráficos (v1 independente do b2)
   const btnUsarSel = document.getElementById('btnDesempUsarSelecao');
   if (btnUsarSel) btnUsarSel.addEventListener('click', usarSelecaoSimuladoNoDesempenho);
+  const btnSyncPlanilha = document.getElementById('btnDesempSincronizarPlanilha');
+  if (btnSyncPlanilha) btnSyncPlanilha.addEventListener('click', sincronizarDesempenhoComPlanilha);
   const btnExDesemp = document.getElementById('btnDesempExemplo');
   if (btnExDesemp) btnExDesemp.addEventListener('click', carregarExemploDesempenhoLocal);
   const btnModCsv = document.getElementById('btnDesempModeloCsv');

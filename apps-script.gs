@@ -161,6 +161,21 @@ var ABAS_SCHEMA = {
     'titulo_arquivo',
     'status_acesso',
     'criado_em'
+  ],
+  Resultados_Simulados: [
+    'id_registro',
+    'simulado_titulo',
+    'turma',
+    'usuario_aluno',
+    'aluno',
+    'questao',
+    'descritor',
+    'resposta_aluno',
+    'gabarito',
+    'acertou',
+    'origem',
+    'registrado_por',
+    'criado_em'
   ]
 };
 
@@ -170,8 +185,9 @@ var ABAS_SCHEMA = {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('Simulados SAEB')
-    .addItem('Sincronizar senhas da aba Usuarios', 'sincronizarSenhasDaPlanilha')
+    .addItem('Atualizar Painel de Desempenho', 'atualizarPainelDesempenho')
     .addSeparator()
+    .addItem('Sincronizar senhas da aba Usuarios', 'sincronizarSenhasDaPlanilha')
     .addItem('Criar / padronizar aba Usuarios', 'configurarAbaUsuarios')
     .addToUi();
 }
@@ -1228,6 +1244,9 @@ function doGet(e) {
         if (!perm.ok) return respostaJSON_(perm);
         return respostaJSON_(listarVinculosGoogle_());
 
+      case 'listar_resultados_desempenho':
+        return respostaJSON_(listarResultadosDesempenho_(auth));
+
       default:
         return respostaJSON_({ ok: false, error: 'Ação GET desconhecida: ' + action });
     }
@@ -1271,6 +1290,20 @@ function doPost(e) {
       if (!permReg.ok) return respostaJSON_(permReg);
       return respostaJSON_(executarComLock_(function () {
         return registrarExportacaoGoogle_(auth, payload);
+      }));
+    }
+    if (action === 'salvar_resultados_desempenho') {
+      var permDesemp = exigirPerfil_(auth, ['admin', 'diretor', 'professor']);
+      if (!permDesemp.ok) return respostaJSON_(permDesemp);
+      return respostaJSON_(executarComLock_(function () {
+        return salvarResultadosDesempenho_(auth, payload);
+      }));
+    }
+    if (action === 'atualizar_painel_desempenho') {
+      var permPainel = exigirPerfil_(auth, ['admin', 'diretor', 'professor']);
+      if (!permPainel.ok) return respostaJSON_(permPainel);
+      return respostaJSON_(executarComLock_(function () {
+        return atualizarPainelDesempenhoInterno_();
       }));
     }
 
@@ -2404,5 +2437,689 @@ function listarVinculosGoogle_() {
     ok: true,
     resumo_usuarios: resumoUsuarios,
     registros: ultimos
+  };
+}
+
+// ===========================================================================
+// Persistência de Desempenho (aba Resultados_Simulados) + Painel_Desempenho
+// ===========================================================================
+
+function garantirAbaResultadosSimulados_() {
+  var ss = obterPlanilha_();
+  var cols = ABAS_SCHEMA.Resultados_Simulados;
+  var sheet = ss.getSheetByName('Resultados_Simulados');
+  if (!sheet) {
+    sheet = ss.insertSheet('Resultados_Simulados');
+  }
+
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, cols.length).setValues([cols]);
+    sheet.setFrozenRows(1);
+    var headerRange = sheet.getRange(1, 1, 1, cols.length);
+    headerRange.setFontWeight('bold');
+    headerRange.setBackground('#1e3a8a');
+    headerRange.setFontColor('#ffffff');
+  } else {
+    var lastCol = Math.max(sheet.getLastColumn(), cols.length);
+    var cabAtual = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (c) {
+      return String(c || '').trim();
+    });
+    var faltantes = cols.filter(function (c) { return cabAtual.indexOf(c) === -1; });
+    if (faltantes.length > 0) {
+      var colInicio = sheet.getLastColumn() + 1;
+      sheet.getRange(1, colInicio, 1, faltantes.length).setValues([faltantes]);
+      var novoHeader = sheet.getRange(1, colInicio, 1, faltantes.length);
+      novoHeader.setFontWeight('bold');
+      novoHeader.setBackground('#1e3a8a');
+      novoHeader.setFontColor('#ffffff');
+    }
+    sheet.setFrozenRows(1);
+  }
+
+  return sheet;
+}
+
+function lerResultadosSimuladosRaw_() {
+  var ss = obterPlanilha_();
+  var sheet = ss.getSheetByName('Resultados_Simulados');
+  if (!sheet || sheet.getLastRow() < 2 || sheet.getLastColumn() < 1) {
+    return [];
+  }
+  var valores = sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getValues();
+  var cab = valores[0].map(function (c) { return String(c || '').trim(); });
+  var linhas = [];
+  for (var r = 1; r < valores.length; r++) {
+    var obj = { _row: r + 1 };
+    var vazio = true;
+    for (var c = 0; c < cab.length; c++) {
+      var val = valores[r][c];
+      if (val !== '' && val !== null && val !== undefined) vazio = false;
+      obj[cab[c]] = val;
+    }
+    if (!vazio) linhas.push(obj);
+  }
+  return linhas;
+}
+
+function avaliarAcertoItemPlanilha_(respostaAluno, gabarito) {
+  var raw = String(respostaAluno === undefined || respostaAluno === null ? '' : respostaAluno).trim().toUpperCase();
+  if (!raw || raw === '-' || raw === '—') return 0;
+  if (raw === '1' || raw === 'S' || raw === 'SIM' || raw === 'C' || raw === 'CERTO' || raw === 'ACERTO' || raw === 'TRUE' || raw === 'V') {
+    return 1;
+  }
+  if (raw === '0' || raw === 'N' || raw === 'NAO' || raw === 'NÃO' || raw === 'ERRO' || raw === 'ERRADO' || raw === 'FALSE' || raw === 'F') {
+    return 0;
+  }
+  var gab = String(gabarito || '').trim().toUpperCase();
+  var letra = raw.replace(/[^A-E]/g, '').slice(0, 1);
+  if (letra && gab && letra === gab) return 1;
+  return 0;
+}
+
+/**
+ * Salva correções (OMR, registro manual ou CSV) na aba Resultados_Simulados.
+ * Idempotente por (id_registro, questao) e protegida por LockService.
+ * Nunca armazena fonte/origem de questões nem metadados internos.
+ */
+function salvarResultadosDesempenho_(auth, payload) {
+  var p = payload || {};
+  var registrosEntrada = Array.isArray(p.registros) ? p.registros : [];
+  if (!registrosEntrada.length) {
+    return { ok: false, error: 'Nenhum registro de resultado enviado.' };
+  }
+
+  var tituloPadrao = String(p.titulo_simulado || 'Simulado SAEB/SAEPE').trim().slice(0, 160) || 'Simulado SAEB/SAEPE';
+  var questoesBase = Array.isArray(p.questoes_base) ? p.questoes_base : [];
+  var mapaBase = {};
+  questoesBase.forEach(function (q, idx) {
+    var cod = String((q && q.codigo) || ('Q' + (idx + 1 < 10 ? '0' : '') + (idx + 1))).trim().toUpperCase();
+    mapaBase[cod] = {
+      questao: cod,
+      descritor: String((q && q.descritor) || 'Geral').trim().slice(0, 60) || 'Geral',
+      gabarito: String((q && q.gabarito) || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1)
+    };
+  });
+
+  var sheet = garantirAbaResultadosSimulados_();
+  var cols = ABAS_SCHEMA.Resultados_Simulados;
+  var existentes = lerResultadosSimuladosRaw_();
+  var chavesExistentes = {};
+  existentes.forEach(function (r) {
+    var chave = String(r.id_registro || '').trim() + '::' + String(r.questao || '').trim().toUpperCase();
+    if (chave !== '::') chavesExistentes[chave] = true;
+  });
+
+  var agora = agoraISO_();
+  var registradoPor = normalizarUsuario_(auth.usuario) || 'docente';
+  var novasLinhas = [];
+  var idsSalvosMap = {};
+  var itensInseridos = 0;
+  var itensIgnoradosDup = 0;
+
+  registrosEntrada.forEach(function (reg, rIdx) {
+    if (!reg || typeof reg !== 'object') return;
+    var aluno = String(reg.aluno || '').trim().slice(0, 140);
+    var turma = String(reg.turma || '').trim().slice(0, 60);
+    if (!aluno || !turma) return;
+
+    var idRegistro = String(reg.id_registro || reg.id || ('REG-' + Utilities.getUuid().slice(0, 10) + '-' + rIdx)).trim().slice(0, 80);
+    var usuarioAluno = normalizarUsuario_(reg.usuario_aluno || reg.usuario || '');
+    var tituloSim = String(reg.simulado_titulo || tituloPadrao).trim().slice(0, 160) || tituloPadrao;
+    var origemReg = String(reg.origem || 'manual').trim().toLowerCase();
+    if (origemReg !== 'omr' && origemReg !== 'csv' && origemReg !== 'manual') origemReg = 'manual';
+    var criadoEm = String(reg.criado_em || reg.criadoEm || agora).trim();
+
+    var itens = [];
+    if (Array.isArray(reg.itens) && reg.itens.length) {
+      itens = reg.itens;
+    } else if (reg.respostas && typeof reg.respostas === 'object') {
+      var codigos = questoesBase.length
+        ? questoesBase.map(function (q, idx) {
+            return String((q && q.codigo) || ('Q' + (idx + 1 < 10 ? '0' : '') + (idx + 1))).trim().toUpperCase();
+          })
+        : Object.keys(reg.respostas);
+
+      codigos.forEach(function (cod) {
+        var cNorm = String(cod || '').trim().toUpperCase();
+        var info = mapaBase[cNorm] || { questao: cNorm, descritor: 'Geral', gabarito: '' };
+        itens.push({
+          questao: cNorm,
+          descritor: info.descritor,
+          resposta_aluno: reg.respostas[cod] !== undefined ? reg.respostas[cod] : (reg.respostas[cNorm] || ''),
+          gabarito: info.gabarito
+        });
+      });
+    }
+
+    var teveAlgoDoRegistro = false;
+    itens.forEach(function (it) {
+      var qCod = String((it && it.questao) || '').trim().toUpperCase().slice(0, 16);
+      if (!qCod) return;
+      var chave = idRegistro + '::' + qCod;
+      if (chavesExistentes[chave]) {
+        itensIgnoradosDup++;
+        teveAlgoDoRegistro = true;
+        return;
+      }
+
+      var infoBase = mapaBase[qCod] || {};
+      var desc = String((it && it.descritor) || infoBase.descritor || 'Geral').trim().slice(0, 60) || 'Geral';
+      var gab = String((it && it.gabarito) || infoBase.gabarito || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+      var respAluno = String((it && it.resposta_aluno !== undefined ? it.resposta_aluno : '')).trim().toUpperCase().slice(0, 12);
+      var acertou = (it && (it.acertou === 0 || it.acertou === 1))
+        ? Number(it.acertou)
+        : avaliarAcertoItemPlanilha_(respAluno, gab);
+
+      var linhaObj = {
+        id_registro: idRegistro,
+        simulado_titulo: tituloSim,
+        turma: turma,
+        usuario_aluno: usuarioAluno,
+        aluno: aluno,
+        questao: qCod,
+        descritor: desc,
+        resposta_aluno: respAluno,
+        gabarito: gab,
+        acertou: acertou,
+        origem: origemReg,
+        registrado_por: registradoPor,
+        criado_em: criadoEm
+      };
+
+      novasLinhas.push(objetoParaLinha_('Resultados_Simulados', linhaObj));
+      chavesExistentes[chave] = true;
+      itensInseridos++;
+      teveAlgoDoRegistro = true;
+    });
+
+    if (teveAlgoDoRegistro) {
+      idsSalvosMap[idRegistro] = true;
+    }
+  });
+
+  if (novasLinhas.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, novasLinhas.length, cols.length).setValues(novasLinhas);
+  }
+
+  var painelAtualizado = false;
+  if (p.atualizar_painel === true) {
+    try {
+      atualizarPainelDesempenhoInterno_();
+      painelAtualizado = true;
+    } catch (ePainel) {
+      Logger.log('Aviso ao atualizar Painel_Desempenho: ' + ePainel);
+    }
+  }
+
+  return {
+    ok: true,
+    itens_inseridos: itensInseridos,
+    itens_duplicados_ignorados: itensIgnoradosDup,
+    ids_sincronizados: Object.keys(idsSalvosMap),
+    painel_atualizado: painelAtualizado
+  };
+}
+
+function listarResultadosDesempenho_(auth) {
+  var linhas = lerResultadosSimuladosRaw_();
+  if (!linhas.length) {
+    return { ok: true, titulo_simulado: '', questoes_base: [], registros: [] };
+  }
+
+  var ehPerfilAluno = auth && auth.perfil === 'aluno';
+  var userNorm = normalizarUsuario_(auth && auth.usuario);
+  var nomeNorm = String((auth && auth.nome) || '').trim().toLowerCase();
+
+  var questoesMap = {};
+  var registrosMap = {};
+  var ultimoTitulo = '';
+
+  linhas.forEach(function (r) {
+    var idReg = String(r.id_registro || '').trim();
+    var qCod = String(r.questao || '').trim().toUpperCase();
+    if (!idReg || !qCod) return;
+
+    if (r.simulado_titulo) ultimoTitulo = String(r.simulado_titulo).trim();
+
+    if (!questoesMap[qCod]) {
+      var mNum = qCod.match(/\d+/);
+      questoesMap[qCod] = {
+        numero: mNum ? Number(mNum[0]) : 999,
+        codigo: qCod,
+        descritor: String(r.descritor || 'Geral').trim() || 'Geral',
+        gabarito: ehPerfilAluno ? '' : String(r.gabarito || '').trim().toUpperCase()
+      };
+    }
+
+    if (!registrosMap[idReg]) {
+      registrosMap[idReg] = {
+        id: idReg,
+        usuario: normalizarUsuario_(r.usuario_aluno || ''),
+        aluno: String(r.aluno || '').trim(),
+        turma: String(r.turma || '').trim(),
+        origem: String(r.origem || 'manual').trim(),
+        respostas: {},
+        criadoEm: String(r.criado_em || ''),
+        sincronizadoPlanilha: true
+      };
+    }
+
+    // Para aluno, não expõe gabarito nem alternativas de outros colegas
+    if (ehPerfilAluno) {
+      registrosMap[idReg].respostas[qCod] = Number(r.acertou) === 1 ? '1' : '0';
+    } else {
+      registrosMap[idReg].respostas[qCod] = String(r.resposta_aluno !== undefined ? r.resposta_aluno : (Number(r.acertou) === 1 ? '1' : '0')).trim();
+    }
+  });
+
+  var questoesBase = Object.keys(questoesMap)
+    .map(function (k) { return questoesMap[k]; })
+    .sort(function (a, b) { return a.numero - b.numero || a.codigo.localeCompare(b.codigo); });
+
+  var todosRegistros = Object.keys(registrosMap).map(function (k) { return registrosMap[k]; });
+
+  // Para o perfil aluno, envia apenas o próprio registro e registros anonimizados da mesma turma para cálculo de média
+  if (ehPerfilAluno) {
+    var meuReg = null;
+    for (var i = 0; i < todosRegistros.length; i++) {
+      var cand = todosRegistros[i];
+      var matchUser = userNorm && cand.usuario && cand.usuario === userNorm;
+      var matchNome = nomeNorm && cand.aluno && cand.aluno.toLowerCase() === nomeNorm;
+      if (matchUser || matchNome) {
+        meuReg = cand;
+        break;
+      }
+    }
+    if (!meuReg) {
+      return { ok: true, titulo_simulado: ultimoTitulo, questoes_base: questoesBase, registros: [] };
+    }
+    var filtradosAluno = todosRegistros
+      .filter(function (reg) { return reg.turma === meuReg.turma; })
+      .map(function (reg, idx) {
+        if (reg.id === meuReg.id) return reg;
+        return {
+          id: 'turma-anon-' + idx,
+          usuario: '',
+          aluno: 'Estudante ' + (idx + 1),
+          turma: reg.turma,
+          origem: 'turma',
+          respostas: reg.respostas,
+          criadoEm: '',
+          sincronizadoPlanilha: true
+        };
+      });
+    return {
+      ok: true,
+      titulo_simulado: ultimoTitulo,
+      questoes_base: questoesBase,
+      registros: filtradosAluno
+    };
+  }
+
+  return {
+    ok: true,
+    titulo_simulado: ultimoTitulo,
+    questoes_base: questoesBase,
+    registros: todosRegistros
+  };
+}
+
+function colunaLetraSheets_(indice1Base) {
+  var n = Number(indice1Base);
+  var out = '';
+  while (n > 0) {
+    var rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out || 'A';
+}
+
+/**
+ * Menu "Simulados SAEB → Atualizar Painel de Desempenho".
+ * Gera/atualiza a aba Painel_Desempenho com resumos por fórmulas e gráficos nativos do Google Sheets:
+ *  a) Taxa de acerto por questão (com destaque de maior acerto e maior erro);
+ *  b) Comparativo de desempenho entre turmas por descritor;
+ *  c) Média geral por turma e por aluno.
+ */
+function atualizarPainelDesempenho() {
+  var resultado = executarComLock_(function () {
+    return atualizarPainelDesempenhoInterno_();
+  });
+
+  Logger.log('Painel_Desempenho atualizado: ' + JSON.stringify(resultado));
+  try {
+    var ui = SpreadsheetApp.getUi();
+    var msg = resultado.total_respostas > 0
+      ? ('Painel_Desempenho atualizado com sucesso!\n\n' +
+          '• Questões avaliadas: ' + resultado.total_questoes + '\n' +
+          '• Descritores: ' + resultado.total_descritores + '\n' +
+          '• Turmas: ' + resultado.total_turmas + '\n' +
+          '• Alunos: ' + resultado.total_alunos + '\n' +
+          '• Gráficos nativos gerados: ' + resultado.graficos_criados)
+      : 'A aba Painel_Desempenho foi preparada. Ainda não há registros em Resultados_Simulados.';
+    ui.alert('Simulados SAEB — Painel de Desempenho', msg, ui.ButtonSet.OK);
+  } catch (e) {
+    // Execução via Web App / trigger (sem UI da planilha)
+  }
+  return resultado;
+}
+
+function atualizarPainelDesempenhoInterno_() {
+  garantirAbaResultadosSimulados_();
+  var ss = obterPlanilha_();
+  var sheet = ss.getSheetByName('Painel_Desempenho');
+  if (!sheet) {
+    sheet = ss.insertSheet('Painel_Desempenho');
+  }
+
+  // Remove gráficos antigos antes de reconstruir para evitar duplicação
+  try {
+    var graficosAntigos = sheet.getCharts();
+    for (var g = 0; g < graficosAntigos.length; g++) {
+      sheet.removeChart(graficosAntigos[g]);
+    }
+  } catch (eChartRm) {
+    // Ambiente de teste/mock sem getCharts
+  }
+
+  sheet.clear();
+
+  var linhas = lerResultadosSimuladosRaw_();
+
+  // Cabeçalho do painel
+  sheet.getRange('A1:G1').merge();
+  sheet.getRange('A1').setValue('PAINEL DE DESEMPENHO — SIMULADOS SAEB / SAEPE');
+  sheet.getRange('A1').setFontWeight('bold').setFontSize(14).setBackground('#1e3a8a').setFontColor('#ffffff');
+
+  sheet.getRange('A2:G2').merge();
+  sheet.getRange('A2').setValue('Atualizado em: ' + agoraISO_() + ' • Fonte: aba Resultados_Simulados (fórmulas dinâmicas)');
+  sheet.getRange('A2').setFontSize(9).setFontColor('#475569').setBackground('#f1f5f9');
+
+  if (!linhas.length) {
+    sheet.getRange('A4').setValue('Nenhum resultado lançado na aba Resultados_Simulados ainda.');
+    return {
+      ok: true,
+      aba: 'Painel_Desempenho',
+      total_respostas: 0,
+      total_questoes: 0,
+      total_descritores: 0,
+      total_turmas: 0,
+      total_alunos: 0,
+      graficos_criados: 0
+    };
+  }
+
+  // Coleta chaves únicas ordenadas para montar as tabelas dirigidas por fórmulas
+  var questoesMapa = {};
+  var descritoresSet = {};
+  var turmasSet = {};
+  var alunosMapa = {};
+
+  linhas.forEach(function (r) {
+    var qCod = String(r.questao || '').trim().toUpperCase();
+    var desc = String(r.descritor || 'Geral').trim() || 'Geral';
+    var turma = String(r.turma || 'Sem turma').trim() || 'Sem turma';
+    var aluno = String(r.aluno || 'Estudante').trim() || 'Estudante';
+
+    if (qCod && !questoesMapa[qCod]) {
+      var mNum = qCod.match(/\d+/);
+      questoesMapa[qCod] = {
+        numero: mNum ? Number(mNum[0]) : 999,
+        questao: qCod,
+        descritor: desc
+      };
+    }
+    descritoresSet[desc] = true;
+    turmasSet[turma] = true;
+
+    var chaveAluno = aluno + '|||' + turma;
+    if (!alunosMapa[chaveAluno]) {
+      alunosMapa[chaveAluno] = { aluno: aluno, turma: turma };
+    }
+  });
+
+  var listaQuestoes = Object.keys(questoesMapa)
+    .map(function (k) { return questoesMapa[k]; })
+    .sort(function (a, b) { return a.numero - b.numero || a.questao.localeCompare(b.questao); });
+  var listaDescritores = Object.keys(descritoresSet).sort();
+  var listaTurmas = Object.keys(turmasSet).sort();
+  var listaAlunos = Object.keys(alunosMapa)
+    .map(function (k) { return alunosMapa[k]; })
+    .sort(function (a, b) {
+      return a.turma.localeCompare(b.turma) || a.aluno.localeCompare(b.aluno);
+    });
+
+  // -------------------------------------------------------------------------
+  // SEÇÃO A: Taxa de Acerto por Questão (linhas 8 em diante) + KPIs nas linhas 4-5
+  // -------------------------------------------------------------------------
+  var qHeaderRow = 7;
+  var qStartRow = 8;
+  var qEndRow = qStartRow + listaQuestoes.length - 1;
+
+  // Bloco KPI por fórmulas (linhas 4-5)
+  sheet.getRange('A4:F4').setValues([[
+    'Total de Respostas',
+    'Média Geral',
+    'Questão — Maior Acerto',
+    'Taxa (Maior Acerto)',
+    'Questão — Maior Erro',
+    'Taxa de Erro (Maior Erro)'
+  ]]);
+  sheet.getRange('A4:F4').setFontWeight('bold').setBackground('#e2e8f0').setFontColor('#0f172a');
+
+  sheet.getRange('A5').setFormula('=COUNTA(Resultados_Simulados!$F$2:$F)');
+  sheet.getRange('B5').setFormula('=IFERROR(AVERAGE(Resultados_Simulados!$J$2:$J), 0)');
+  sheet.getRange('C5').setFormula('=IFERROR(INDEX(A' + qStartRow + ':A' + qEndRow + ', MATCH(MAX(E' + qStartRow + ':E' + qEndRow + '), E' + qStartRow + ':E' + qEndRow + ', 0)), "-")');
+  sheet.getRange('D5').setFormula('=IFERROR(MAX(E' + qStartRow + ':E' + qEndRow + '), 0)');
+  sheet.getRange('E5').setFormula('=IFERROR(INDEX(A' + qStartRow + ':A' + qEndRow + ', MATCH(MAX(F' + qStartRow + ':F' + qEndRow + '), F' + qStartRow + ':F' + qEndRow + ', 0)), "-")');
+  sheet.getRange('F5').setFormula('=IFERROR(MAX(F' + qStartRow + ':F' + qEndRow + '), 0)');
+
+  sheet.getRange('A5:F5').setFontWeight('bold').setFontSize(11);
+  sheet.getRange('B5').setNumberFormat('0.0%');
+  sheet.getRange('C5:D5').setBackground('#dcfce7').setFontColor('#166534');
+  sheet.getRange('D5').setNumberFormat('0.0%');
+  sheet.getRange('E5:F5').setBackground('#fee2e2').setFontColor('#b91c1c');
+  sheet.getRange('F5').setNumberFormat('0.0%');
+
+  // Tabela A: Taxa de Acerto por Questão
+  sheet.getRange(qHeaderRow - 1, 1, 1, 6).merge();
+  sheet.getRange(qHeaderRow - 1, 1).setValue('1. Taxa de Acerto por Questão (Maior Acerto e Maior Erro)');
+  sheet.getRange(qHeaderRow - 1, 1).setFontWeight('bold').setBackground('#dbeafe').setFontColor('#1e3a8a');
+
+  sheet.getRange(qHeaderRow, 1, 1, 6).setValues([[
+    'Questão', 'Descritor', 'Acertos', 'Respostas', 'Taxa de Acerto', 'Taxa de Erro'
+  ]]);
+  sheet.getRange(qHeaderRow, 1, 1, 6).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#ffffff');
+
+  var qRows = listaQuestoes.map(function (item, idx) {
+    var r = qStartRow + idx;
+    return [
+      item.questao,
+      item.descritor,
+      '=SUMIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$F$2:$F, A' + r + ')',
+      '=COUNTIFS(Resultados_Simulados!$F$2:$F, A' + r + ')',
+      '=IF(D' + r + '>0, C' + r + '/D' + r + ', 0)',
+      '=IF(D' + r + '>0, 1-E' + r + ', 0)'
+    ];
+  });
+  sheet.getRange(qStartRow, 1, qRows.length, 6).setValues(qRows);
+  sheet.getRange(qStartRow, 5, qRows.length, 2).setNumberFormat('0.0%');
+
+  // -------------------------------------------------------------------------
+  // SEÇÃO B: Comparativo entre Turmas por Descritor
+  // -------------------------------------------------------------------------
+  var bTitleRow = qEndRow + 3;
+  var bHeaderRow = bTitleRow + 1;
+  var bStartRow = bHeaderRow + 1;
+  var bEndRow = bStartRow + listaDescritores.length - 1;
+  var bTotalCols = listaTurmas.length + 2; // Descritor + N Turmas + Média Geral
+
+  sheet.getRange(bTitleRow, 1, 1, Math.max(bTotalCols, 4)).merge();
+  sheet.getRange(bTitleRow, 1).setValue('2. Comparativo de Desempenho entre Turmas por Descritor');
+  sheet.getRange(bTitleRow, 1).setFontWeight('bold').setBackground('#dbeafe').setFontColor('#1e3a8a');
+
+  var bCab = ['Descritor'].concat(listaTurmas).concat(['Média Geral']);
+  sheet.getRange(bHeaderRow, 1, 1, bCab.length).setValues([bCab]);
+  sheet.getRange(bHeaderRow, 1, 1, bCab.length).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#ffffff');
+
+  var bRows = listaDescritores.map(function (desc, idx) {
+    var r = bStartRow + idx;
+    var row = [desc];
+    listaTurmas.forEach(function (_turma, tIdx) {
+      var colLet = colunaLetraSheets_(2 + tIdx);
+      row.push('=IFERROR(AVERAGEIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$G$2:$G, $A' + r + ', Resultados_Simulados!$C$2:$C, ' + colLet + '$' + bHeaderRow + '), 0)');
+    });
+    row.push('=IFERROR(AVERAGEIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$G$2:$G, $A' + r + '), 0)');
+    return row;
+  });
+  sheet.getRange(bStartRow, 1, bRows.length, bCab.length).setValues(bRows);
+  sheet.getRange(bStartRow, 2, bRows.length, bCab.length - 1).setNumberFormat('0.0%');
+
+  // -------------------------------------------------------------------------
+  // SEÇÃO C1: Média Geral por Turma
+  // -------------------------------------------------------------------------
+  var c1TitleRow = bEndRow + 3;
+  var c1HeaderRow = c1TitleRow + 1;
+  var c1StartRow = c1HeaderRow + 1;
+  var c1EndRow = c1StartRow + listaTurmas.length - 1;
+
+  sheet.getRange(c1TitleRow, 1, 1, 4).merge();
+  sheet.getRange(c1TitleRow, 1).setValue('3A. Média Geral por Turma');
+  sheet.getRange(c1TitleRow, 1).setFontWeight('bold').setBackground('#dbeafe').setFontColor('#1e3a8a');
+
+  sheet.getRange(c1HeaderRow, 1, 1, 4).setValues([['Turma', 'Acertos', 'Respostas', 'Média Geral']]);
+  sheet.getRange(c1HeaderRow, 1, 1, 4).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#ffffff');
+
+  var c1Rows = listaTurmas.map(function (turma, idx) {
+    var r = c1StartRow + idx;
+    return [
+      turma,
+      '=SUMIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$C$2:$C, A' + r + ')',
+      '=COUNTIFS(Resultados_Simulados!$C$2:$C, A' + r + ')',
+      '=IFERROR(AVERAGEIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$C$2:$C, A' + r + '), 0)'
+    ];
+  });
+  sheet.getRange(c1StartRow, 1, c1Rows.length, 4).setValues(c1Rows);
+  sheet.getRange(c1StartRow, 4, c1Rows.length, 1).setNumberFormat('0.0%');
+
+  // -------------------------------------------------------------------------
+  // SEÇÃO C2: Média Geral por Aluno
+  // -------------------------------------------------------------------------
+  var c2TitleRow = c1EndRow + 3;
+  var c2HeaderRow = c2TitleRow + 1;
+  var c2StartRow = c2HeaderRow + 1;
+  var c2EndRow = c2StartRow + listaAlunos.length - 1;
+
+  sheet.getRange(c2TitleRow, 1, 1, 6).merge();
+  sheet.getRange(c2TitleRow, 1).setValue('3B. Média Geral por Aluno');
+  sheet.getRange(c2TitleRow, 1).setFontWeight('bold').setBackground('#dbeafe').setFontColor('#1e3a8a');
+
+  sheet.getRange(c2HeaderRow, 1, 1, 6).setValues([[
+    'Aluno', 'Turma', 'Acertos', 'Questões', 'Taxa de Acerto', 'Média da Turma'
+  ]]);
+  sheet.getRange(c2HeaderRow, 1, 1, 6).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#ffffff');
+
+  var c2Rows = listaAlunos.map(function (al, idx) {
+    var r = c2StartRow + idx;
+    return [
+      al.aluno,
+      al.turma,
+      '=SUMIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$E$2:$E, A' + r + ', Resultados_Simulados!$C$2:$C, B' + r + ')',
+      '=COUNTIFS(Resultados_Simulados!$E$2:$E, A' + r + ', Resultados_Simulados!$C$2:$C, B' + r + ')',
+      '=IF(D' + r + '>0, C' + r + '/D' + r + ', 0)',
+      '=IFERROR(AVERAGEIFS(Resultados_Simulados!$J$2:$J, Resultados_Simulados!$C$2:$C, B' + r + '), 0)'
+    ];
+  });
+  sheet.getRange(c2StartRow, 1, c2Rows.length, 6).setValues(c2Rows);
+  sheet.getRange(c2StartRow, 5, c2Rows.length, 2).setNumberFormat('0.0%');
+
+  // -------------------------------------------------------------------------
+  // GRÁFICOS NATIVOS DO GOOGLE SHEETS (posicionados à direita das tabelas)
+  // -------------------------------------------------------------------------
+  var graficosCriados = 0;
+  var colAncoraGrafico = Math.max(8, bTotalCols + 2);
+
+  if (typeof sheet.newChart === 'function' && typeof Charts !== 'undefined') {
+    try {
+      // Gráfico 1: Taxa de Acerto por Questão
+      var chartQuestoes = sheet.newChart()
+        .setChartType(Charts.ChartType.COLUMN)
+        .addRange(sheet.getRange(qHeaderRow, 1, listaQuestoes.length + 1, 1))
+        .addRange(sheet.getRange(qHeaderRow, 5, listaQuestoes.length + 1, 1))
+        .setNumHeaders(1)
+        .setOption('title', 'Taxa de Acerto por Questão (%)')
+        .setOption('legend', { position: 'none' })
+        .setOption('vAxis', { format: '0%', minValue: 0, maxValue: 1 })
+        .setOption('colors', ['#1e3a8a'])
+        .setOption('width', 560)
+        .setOption('height', 300)
+        .setPosition(4, colAncoraGrafico, 0, 0)
+        .build();
+      sheet.insertChart(chartQuestoes);
+      graficosCriados++;
+
+      // Gráfico 2: Comparativo entre Turmas por Descritor
+      var chartTurmasDesc = sheet.newChart()
+        .setChartType(Charts.ChartType.COLUMN)
+        .addRange(sheet.getRange(bHeaderRow, 1, listaDescritores.length + 1, listaTurmas.length + 1))
+        .setNumHeaders(1)
+        .setOption('title', 'Comparativo entre Turmas por Descritor (%)')
+        .setOption('legend', { position: 'bottom' })
+        .setOption('vAxis', { format: '0%', minValue: 0, maxValue: 1 })
+        .setOption('width', 560)
+        .setOption('height', 310)
+        .setPosition(20, colAncoraGrafico, 0, 0)
+        .build();
+      sheet.insertChart(chartTurmasDesc);
+      graficosCriados++;
+
+      // Gráfico 3: Média Geral por Turma
+      var chartMediaTurma = sheet.newChart()
+        .setChartType(Charts.ChartType.COLUMN)
+        .addRange(sheet.getRange(c1HeaderRow, 1, listaTurmas.length + 1, 1))
+        .addRange(sheet.getRange(c1HeaderRow, 4, listaTurmas.length + 1, 1))
+        .setNumHeaders(1)
+        .setOption('title', 'Média Geral por Turma (%)')
+        .setOption('legend', { position: 'none' })
+        .setOption('vAxis', { format: '0%', minValue: 0, maxValue: 1 })
+        .setOption('colors', ['#0284c7'])
+        .setOption('width', 560)
+        .setOption('height', 280)
+        .setPosition(37, colAncoraGrafico, 0, 0)
+        .build();
+      sheet.insertChart(chartMediaTurma);
+      graficosCriados++;
+
+      // Gráfico 4: Desempenho por Aluno
+      var chartAlunos = sheet.newChart()
+        .setChartType(Charts.ChartType.BAR)
+        .addRange(sheet.getRange(c2HeaderRow, 1, listaAlunos.length + 1, 1))
+        .addRange(sheet.getRange(c2HeaderRow, 5, listaAlunos.length + 1, 1))
+        .setNumHeaders(1)
+        .setOption('title', 'Média Geral por Aluno (%)')
+        .setOption('legend', { position: 'none' })
+        .setOption('hAxis', { format: '0%', minValue: 0, maxValue: 1 })
+        .setOption('colors', ['#15803d'])
+        .setOption('width', 560)
+        .setOption('height', Math.max(280, Math.min(540, 120 + listaAlunos.length * 24)))
+        .setPosition(52, colAncoraGrafico, 0, 0)
+        .build();
+      sheet.insertChart(chartAlunos);
+      graficosCriados++;
+    } catch (eCharts) {
+      Logger.log('Aviso ao criar gráficos nativos em Painel_Desempenho: ' + eCharts);
+    }
+  }
+
+  return {
+    ok: true,
+    aba: 'Painel_Desempenho',
+    total_respostas: linhas.length,
+    total_questoes: listaQuestoes.length,
+    total_descritores: listaDescritores.length,
+    total_turmas: listaTurmas.length,
+    total_alunos: listaAlunos.length,
+    graficos_criados: graficosCriados
   };
 }

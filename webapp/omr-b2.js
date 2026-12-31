@@ -913,6 +913,52 @@
     }
   }
 
+  /**
+   * Monta o registro limpo da correção OMR pronto para salvar localmente no desempenho.js
+   * e sincronizar com a aba Resultados_Simulados da planilha (sem fonte/origem nem IDs internos).
+   */
+  function montarRegistroCorrecaoOmr({ simuladoOmr, turma, aluno, usuario = '', respostas = {} }) {
+    const questoes = Array.isArray(simuladoOmr && simuladoOmr.questoes) ? simuladoOmr.questoes : [];
+    const respostasLimpas = {};
+    let acertos = 0;
+
+    const questoesBase = questoes.map((q, idx) => {
+      const cod = q.codigo || codigoQuestao(idx + 1);
+      const resp = String((respostas && respostas[cod]) || '').trim().toUpperCase();
+      respostasLimpas[cod] = resp;
+      if (resp && q.gabarito && resp === q.gabarito) acertos++;
+      return {
+        numero: q.numero || idx + 1,
+        codigo: cod,
+        descritor: q.descritor || 'Geral',
+        gabarito: q.gabarito || ''
+      };
+    });
+
+    const total = questoesBase.length;
+    const pctAcerto = total > 0 ? Math.round((acertos / total) * 1000) / 10 : 0;
+
+    const registro = {
+      id: `omr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      simuladoTitulo: (simuladoOmr && simuladoOmr.titulo) || 'Simulado SAEB/SAEPE',
+      usuario: String(usuario || '').trim().toLowerCase(),
+      aluno: limparTexto(aluno),
+      turma: limparTexto(turma),
+      origem: 'omr',
+      respostas: respostasLimpas,
+      criadoEm: new Date().toISOString(),
+      sincronizadoPlanilha: false
+    };
+
+    return {
+      registro,
+      questoesBase,
+      acertos,
+      total,
+      pctAcerto
+    };
+  }
+
   return {
     PAGE_W_MM,
     PAGE_H_MM,
@@ -928,6 +974,7 @@
     aplicarHomografia,
     detectarAncorasFiduciais,
     lerCartaoOmrDePixels,
-    desenharPreviaOmrNoCanvas
+    desenharPreviaOmrNoCanvas,
+    montarRegistroCorrecaoOmr
   };
 });

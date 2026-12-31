@@ -209,8 +209,10 @@
         usuario,
         aluno: nomeAluno,
         turma,
+        origem: 'csv',
         respostas,
-        criadoEm: agora
+        criadoEm: agora,
+        sincronizadoPlanilha: false
       });
     }
 
@@ -273,8 +275,10 @@
         usuario: m.usuario,
         aluno: m.aluno,
         turma: m.turma,
+        origem: 'manual',
         respostas,
-        criadoEm: agora
+        criadoEm: agora,
+        sincronizadoPlanilha: false
       };
     });
 
@@ -567,6 +571,86 @@
     }));
   }
 
+  function contarRegistrosPendentes(estado) {
+    const regs = Array.isArray(estado && estado.registros) ? estado.registros : [];
+    return regs.filter((r) => !r.sincronizadoPlanilha).length;
+  }
+
+  /**
+   * Monta payload limpo para a rota salvar_resultados_desempenho do Apps Script.
+   * Sem fonte/origem das questões e sem IDs internos de Questoes.
+   */
+  function prepararPayloadPlanilha(estado, { apenasPendentes = true, registrosEspecificos = null, atualizarPainel = false } = {}) {
+    const base = Array.isArray(estado && estado.questoesBase) ? estado.questoesBase : [];
+    const todos = Array.isArray(registrosEspecificos)
+      ? registrosEspecificos
+      : (Array.isArray(estado && estado.registros) ? estado.registros : []);
+
+    const filtrados = apenasPendentes
+      ? todos.filter((r) => r && !r.sincronizadoPlanilha)
+      : todos.filter(Boolean);
+
+    const questoesBaseLimpas = base.map((q, idx) => ({
+      numero: q.numero || idx + 1,
+      codigo: q.codigo || codigoQuestao(idx + 1),
+      descritor: String(q.descritor || 'Geral').trim() || 'Geral',
+      gabarito: String(q.gabarito || '').trim().toUpperCase()
+    }));
+
+    const registrosLimpos = filtrados.map((r) => ({
+      id_registro: String(r.id || `reg-${Date.now()}`),
+      simulado_titulo: String(r.simuladoTitulo || (estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim(),
+      usuario_aluno: String(r.usuario || '').trim().toLowerCase(),
+      aluno: String(r.aluno || '').trim(),
+      turma: String(r.turma || '').trim(),
+      origem: String(r.origem || 'manual').trim().toLowerCase(),
+      respostas: r.respostas && typeof r.respostas === 'object' ? { ...r.respostas } : {},
+      criado_em: String(r.criadoEm || new Date().toISOString())
+    }));
+
+    return {
+      titulo_simulado: String((estado && estado.tituloSimulado) || 'Simulado SAEB/SAEPE').trim(),
+      questoes_base: questoesBaseLimpas,
+      registros: registrosLimpos,
+      atualizar_painel: Boolean(atualizarPainel)
+    };
+  }
+
+  function marcarRegistrosSincronizados(estado, idsSincronizados) {
+    const setIds = new Set((idsSincronizados || []).map((id) => String(id)));
+    if (!estado || !Array.isArray(estado.registros) || !setIds.size) return estado;
+    estado.registros = estado.registros.map((r) =>
+      setIds.has(String(r.id)) ? { ...r, sincronizadoPlanilha: true } : r
+    );
+    return estado;
+  }
+
+  function mesclarRegistrosDaPlanilha(estadoLocal, dadosPlanilha) {
+    const baseLocal = Array.isArray(estadoLocal && estadoLocal.questoesBase) ? estadoLocal.questoesBase : [];
+    const baseRemota = Array.isArray(dadosPlanilha && dadosPlanilha.questoes_base) ? dadosPlanilha.questoes_base : [];
+    const regsLocais = Array.isArray(estadoLocal && estadoLocal.registros) ? estadoLocal.registros : [];
+    const regsRemotos = Array.isArray(dadosPlanilha && dadosPlanilha.registros) ? dadosPlanilha.registros : [];
+
+    const porId = new Map();
+    regsRemotos.forEach((r) => {
+      if (!r || !r.id) return;
+      porId.set(String(r.id), { ...r, sincronizadoPlanilha: true });
+    });
+    regsLocais.forEach((r) => {
+      if (!r || !r.id) return;
+      const key = String(r.id);
+      if (!porId.has(key)) {
+        porId.set(key, { ...r });
+      }
+    });
+
+    return {
+      tituloSimulado: (dadosPlanilha && dadosPlanilha.titulo_simulado) || (estadoLocal && estadoLocal.tituloSimulado) || 'Simulado SAEB/SAEPE',
+      questoesBase: baseLocal.length ? baseLocal : baseRemota,
+      registros: [...porId.values()]
+    };
+  }
+
   return {
     STORAGE_KEY_DESEMPENHO,
     codigoQuestao,
@@ -577,6 +661,10 @@
     gerarDadosExemploLocal,
     calcularEstatisticasDesempenho,
     filtrarVisaoParaPerfil,
+    contarRegistrosPendentes,
+    prepararPayloadPlanilha,
+    marcarRegistrosSincronizados,
+    mesclarRegistrosDaPlanilha,
     carregarEstadoLocal,
     salvarEstadoLocal
   };
